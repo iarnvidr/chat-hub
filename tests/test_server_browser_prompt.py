@@ -232,7 +232,9 @@ class PromptServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(TEXT, json.dumps(state))
         self.sender.gate.set()
         await self.prompts.task
-        self.assertEqual((await self.call("GET", "/status"))[1]["live"], "idle")
+        status = (await self.call("GET", "/status"))[1]
+        self.assertEqual(status["live"], "idle")
+        self.assertEqual(status["job_id"], body["job_id"])
         self.assertEqual((await self.call("POST", "/prompt", {"conversation_id": None, "text": "again"}))[0], 202)
 
     async def test_failure_and_sign_in_states_are_metadata_only(self):

@@ -185,15 +185,16 @@ pub async fn status(State(state): State<WebState>, headers: HeaderMap) -> Respon
     let Some(live) = &state.live else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let name = match live.request("GET", "/status", b"").await {
-        Ok((200, body)) => serde_json::from_slice::<Value>(&body)
-            .ok()
-            .and_then(|value| value.get("live").and_then(Value::as_str).map(str::to_owned))
-            .filter(|name| matches!(name.as_str(), "idle" | "busy" | "needs_sign_in" | "error"))
-            .unwrap_or_else(|| "error".into()),
-        _ => "offline".into(),
+    let status = match live.request("GET", "/status", b"").await {
+        Ok((200, body)) => serde_json::from_slice::<Value>(&body).ok(),
+        _ => None,
     };
-    Json(json!({ "state": name })).into_response()
+    let name = status.as_ref()
+        .and_then(|value| value.get("live").and_then(Value::as_str))
+        .filter(|name| matches!(*name, "idle" | "busy" | "needs_sign_in" | "error"))
+        .unwrap_or(if status.is_some() { "error" } else { "offline" });
+    let job_id = status.as_ref().and_then(|value| value.get("job_id").and_then(Value::as_str));
+    Json(json!({ "state": name, "job_id": job_id })).into_response()
 }
 
 pub async fn prompt(State(state): State<WebState>, headers: HeaderMap, body: Bytes) -> Response {
@@ -540,7 +541,7 @@ mod tests {
             .unwrap();
         let json: Value =
             serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
-        assert_eq!(json, json!({"state": "needs_sign_in"}));
+        assert_eq!(json, json!({"state": "needs_sign_in", "job_id": null}));
     }
 
     #[tokio::test]

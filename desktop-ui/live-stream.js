@@ -38,12 +38,17 @@ export const initialLive = () => ({phase: 'idle', service: 'unknown', messageId:
 // service: unknown | idle | busy | needs_sign_in | error | offline
 export function reduceLive(state, action) {
   switch (action.type) {
-    case 'sending': return {...state, phase: 'sending', text: '', messageId: null, conversationId: action.conversationId ?? null};
-    case 'sent': return {...state, phase: 'waiting'};
+    case 'sending': return {...state, phase: 'sending', text: '', messageId: null, jobId: null, conversationId: action.conversationId ?? null};
+    case 'sent': return {...state, phase: 'waiting', jobId: action.jobId ?? null};
     case 'rejected':
       if (action.code === 'busy') return {...state, phase: 'busy'};
       return {...state, phase: 'error', service: action.code === 'browser_unavailable' ? 'offline' : state.service};
-    case 'status': return {...state, service: action.state};
+    case 'status': {
+      const failedJob = action.state === 'error' && state.phase === 'waiting'
+        && action.jobId && action.jobId === state.jobId;
+      return {...state, service: action.state, ...(failedJob ? {phase: 'error'} : {}),
+        ...(action.jobId ? {jobId: action.jobId} : {})};
+    }
     case 'resync': return {...state, phase: 'resync'};
     case 'settled': return {...state, phase: 'idle', text: action.keepText ? state.text : ''};
     case 'live': {

@@ -38,6 +38,18 @@ test('stream deltas build the reply progressively and done requests a library re
   assert.equal(reduceLive(state, live('delta', 'm2', 'next')).text, 'next');
 });
 
+test('a correlatable failed poll unlocks only the matching accepted request', async () => {
+  const {initialLive, reduceLive, statusLine} = await load();
+  const waiting = run(reduceLive, initialLive(), {type: 'sending', conversationId: null},
+    {type: 'sent', jobId: 'request-a'});
+  const unrelated = reduceLive(waiting, {type: 'status', state: 'error', jobId: 'request-b'});
+  assert.equal(unrelated.phase, 'waiting');
+  const failed = reduceLive(waiting, {type: 'status', state: 'error', jobId: 'request-a'});
+  assert.equal(failed.phase, 'error');
+  assert.match(statusLine(failed), /could not be sent/);
+  assert.equal(reduceLive(waiting, {type: 'live', event: {kind: 'delta', messageId: 'm1', delta: 'ok'}}).phase, 'streaming');
+});
+
 test('resync, interrupted streams, busy, sign-in and offline states have distinct handling', async () => {
   const {initialLive, reduceLive, needsLibraryReload, statusLine, rejectionCode} = await load();
   const base = run(reduceLive, initialLive(), live('delta', 'm1', 'x'));

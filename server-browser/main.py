@@ -60,6 +60,7 @@ async def status_server(collector: Collector, host: str, port: int,
         body = collector.status()
         if prompts:
             body["live"] = prompts.live_state(collector.state)
+            body["job_id"] = prompts.job_id
         return body
 
     async def handle(reader, writer):

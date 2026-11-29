@@ -85,7 +85,7 @@ function closePanel() {
 async function refreshStatus() {
   try {
     const result = await window.ChatHub.session.liveStatus();
-    dispatch({type: 'status', state: typeof result?.state === 'string' ? result.state : 'error'});
+    dispatch({type: 'status', state: typeof result?.state === 'string' ? result.state : 'error', jobId: result?.job_id});
   } catch {
     dispatch({type: 'status', state: 'offline'});
   }
@@ -99,9 +99,9 @@ async function send(event) {
   if (problem) { $('live-status').textContent = problem; return; }
   dispatch({type: 'sending', conversationId: target});
   try {
-    await window.ChatHub.session.sendPrompt(target, text);
+    const result = await window.ChatHub.session.sendPrompt(target, text);
     $('live-text').value = '';
-    dispatch({type: 'sent'});
+    dispatch({type: 'sent', jobId: result?.job_id});
   } catch (error) {
     dispatch({type: 'rejected', code: rejectionCode(error)});
   }

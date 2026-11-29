@@ -16,6 +16,7 @@ class PromptJobs:
         self.browser = browser
         self.task: asyncio.Task | None = None
         self.last = "idle"  # idle | needs_sign_in | error
+        self.job_id: str | None = None
 
     def busy(self) -> bool:
         return self.task is not None and not self.task.done()
@@ -25,6 +26,7 @@ class PromptJobs:
         if self.busy():
             return None
         job_id = secrets.token_hex(8)
+        self.job_id = job_id
         self.task = asyncio.create_task(self._run(conversation_id, text))
         return job_id
 
