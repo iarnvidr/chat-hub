@@ -30,7 +30,7 @@ def loopback_addr(value: str) -> tuple[str, int]:
     return host.strip("[]"), int(port)
 
 
-MAX_BODY = 48 * 1024  # prompt text is capped at 32 KiB; JSON escaping can inflate it
+MAX_BODY = 200 * 1024  # 6x JSON escaping of 32 KiB text plus the request envelope
 
 
 def load_secret(path: str | None) -> str | None:
