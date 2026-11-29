@@ -46,28 +46,28 @@ fn fallback_oauth_graph_import_reports_imported_then_unchanged() {
     assert_eq!(rows[0]["account_scope"], scope);
 }
 
-#[test]
-fn fallback_oauth_title_catalog_is_rejected_before_graph_import() {
-    let dir = common::temp_dir("chatgpt-history-oauth-titles");
+fn assert_oauth_metadata_rejected_before_graph_import(field: &str, value: Value) {
+    let dir = common::temp_dir("chatgpt-history-oauth-metadata");
     let path = dir.join("library.sqlite");
     let mut store = Store::open(path.to_str().unwrap()).unwrap();
     let inspector =
         rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .unwrap();
-    let row_counts = || -> (i64, i64, i64) {
+    let row_counts = || -> (i64, i64, i64, i64) {
         inspector
             .query_row(
                 "SELECT (SELECT count(*) FROM conversations),
                         (SELECT count(*) FROM observations),
-                        (SELECT count(*) FROM projects)",
+                        (SELECT count(*) FROM projects),
+                        (SELECT count(*) FROM conversation_projects)",
                 [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .unwrap()
     };
     let scope = format!("chatgpt:oauth:{}", "a".repeat(64));
     let mut body: Value = serde_json::from_slice(&envelope(&scope, &graph())).unwrap();
-    body["project_catalog"] = json!([{"id":"project-1","title":"Project one"}]);
+    body[field] = value;
 
     let before_revision = store.library_revision().unwrap();
     let before_counts = row_counts();
@@ -81,9 +81,25 @@ fn fallback_oauth_title_catalog_is_rejected_before_graph_import() {
     assert_eq!(result.unwrap_err().code, "invalid_request");
     assert_eq!(
         after_counts, before_counts,
-        "conversation, observation, project rows"
+        "conversation, observation, project, and membership rows"
     );
     assert_eq!(after_revision, before_revision);
+}
+
+#[test]
+fn fallback_oauth_title_catalog_is_rejected_before_graph_import() {
+    assert_oauth_metadata_rejected_before_graph_import(
+        "project_catalog",
+        json!([{"id":"project-1","title":"Project one"}]),
+    );
+}
+
+#[test]
+fn fallback_oauth_null_membership_is_rejected_before_graph_import() {
+    assert_oauth_metadata_rejected_before_graph_import(
+        "conversation_projects",
+        json!([{"conversation_id":"unrelated","project_id":null}]),
+    );
 }
 
 #[test]
@@ -141,15 +157,16 @@ fn fetched_graph_and_live_snapshot_share_account_identity_without_losing_branche
 fn failed_graph_does_not_discard_valid_chunk_or_block_other_project_mappings() {
     let mut store = Store::in_memory().unwrap();
     let scope = format!("chatgpt:observed:{}", "c".repeat(64));
-    let good = graph();
-    let good_id = good["id"].as_str().unwrap();
+    let mut good = graph();
+    let good_id = "canonical-good-conversation";
+    good["conversation_id"] = json!(good_id);
     let bad_id = "broken-conversation";
     let body = json!({
         "format":"chat-hub-history-v1",
         "account_scope":scope,
         "conversations":[
             good,
-            {"id":bad_id,"conversation_id":bad_id,"mapping":"malformed"}
+            {"id":"noncanonical-id","conversation_id":bad_id,"mapping":"malformed"}
         ],
         "project_catalog":[{"id":"project-1","title":"Project one"}],
         "conversation_projects":[
@@ -160,12 +177,62 @@ fn failed_graph_does_not_discard_valid_chunk_or_block_other_project_mappings() {
 
     let receipt =
         importer::import_chatgpt_history(&mut store, &serde_json::to_vec(&body).unwrap()).unwrap();
-    assert_eq!(receipt.imported, 1);
-    assert_eq!(receipt.failed, 1);
+    assert_eq!(
+        receipt,
+        importer::ImportReceipt {
+            imported: 1,
+            failed: 1,
+            errors: vec![importer::ItemError {
+                item_index: 1,
+                code: "invalid_item",
+                message: "Conversation entry is invalid.",
+            }],
+            ..Default::default()
+        }
+    );
     let projects = store.projects_snapshot("chatgpt").unwrap();
     assert_eq!(projects.projects.len(), 1);
     assert_eq!(projects.projects[0]["conversation_count"], 1);
-    assert!(store.read(bad_id).unwrap().is_none());
+    assert!(store.contains_source("chatgpt", &scope, good_id).unwrap());
+    assert!(!store.contains_source("chatgpt", &scope, bad_id).unwrap());
+}
+
+#[test]
+fn graph_chunk_preflights_memberships_in_the_exact_observed_account() {
+    let mut store = Store::in_memory().unwrap();
+    let scope = format!("chatgpt:observed:{}", "a".repeat(64));
+    let other_scope = format!("chatgpt:observed:{}", "b".repeat(64));
+    let mut existing = graph();
+    existing["id"] = json!("already-saved");
+    importer::import_chatgpt_history(&mut store, &envelope(&other_scope, &existing)).unwrap();
+    let mut body: Value = serde_json::from_slice(&envelope(&scope, &graph())).unwrap();
+    body["project_catalog"] = json!([{"id":"project-1","title":"Project one"}]);
+    body["conversation_projects"] =
+        json!([{"conversation_id":"already-saved","project_id":"project-1"}]);
+    let bytes = serde_json::to_vec(&body).unwrap();
+
+    let before = store.library_revision().unwrap();
+    let result = importer::import_chatgpt_history(&mut store, &bytes);
+    assert_eq!(result.unwrap_err().code, "invalid_request");
+    assert_eq!(store.library_revision().unwrap(), before);
+    assert_eq!(store.library_snapshot().unwrap().conversations.len(), 1);
+    assert!(store
+        .projects_snapshot("chatgpt")
+        .unwrap()
+        .projects
+        .is_empty());
+
+    // The same membership is valid when its target already exists in this account.
+    importer::import_chatgpt_history(&mut store, &envelope(&scope, &existing)).unwrap();
+    let receipt = importer::import_chatgpt_history(&mut store, &bytes).unwrap();
+    assert_eq!(receipt.imported, 1);
+    let projects = store.projects_snapshot("chatgpt").unwrap();
+    assert_eq!(projects.projects.len(), 1);
+    assert_eq!(
+        projects.projects[0]["project_key"],
+        format!("project:{}", json!(["chatgpt", scope, "project-1"]))
+    );
+    assert_eq!(projects.projects[0]["conversation_count"], 1);
 }
 
 #[test]

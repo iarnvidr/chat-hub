@@ -7,8 +7,13 @@ const ROOT = require('node:path').resolve(__dirname, '..');
 const UUID = '123e4567-e89b-12d3-a456-426614174000';
 const SCOPE = 'chatgpt:observed:' + 'a'.repeat(64);
 
-function bootApp({records = () => [], detail = id => ({conversation: {id, title: 'Saved chat', provider: 'chatgpt', account_scope: SCOPE, source_id: UUID}, selection: {selected_node_id: 'branch-a'}})} = {}) {
-  const elements = new Map(), listeners = new Map(), pending = [];
+function memoryStorage() {
+  const values = new Map();
+  return {getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value)};
+}
+
+function bootApp({storage = memoryStorage(), getStorage = () => storage, records = () => [], detail = id => ({conversation: {id, title: 'Saved chat', provider: 'chatgpt', account_scope: SCOPE, source_id: UUID}, selection: {selected_node_id: 'branch-a'}})} = {}) {
+  const elements = new Map(), listeners = new Map(), pending = [], pendingPersistence = [];
   class Element {
     constructor(id = '') {
       this.id = id; this.hidden = false; this.textContent = ''; this.value = id === 'history-source' ? 'chatgpt' : '';
@@ -38,19 +43,11 @@ function bootApp({records = () => [], detail = id => ({conversation: {id, title:
     if (command === 'get_chatgpt_connection') return {state:'connected',account_scope:SCOPE};
     return {};
   };
-  const pendingRows=[];
-  const createPendingConversationStore=()=>({
-    list:()=>pendingRows.map(row=>({...row})),get:id=>{const row=pendingRows.find(item=>item.pending_id===id);return row?{...row}:null;},
-    createDraft:(pending_id,created_at_ms=Date.now())=>{let row=pendingRows.find(item=>item.pending_id===pending_id);if(!row){row={pending_id,source_id:null,account_scope:null,created_at_ms};pendingRows.push(row);}return {...row};},
-    attachProviderConversation:(pending_id,source_id,account_scope)=>{let row=pendingRows.find(item=>item.pending_id===pending_id);if(!row){row={pending_id,created_at_ms:Date.now()};pendingRows.push(row);}Object.assign(row,{source_id,account_scope});return {...row};},
-    setAccountScope:(pending_id,account_scope)=>{const row=pendingRows.find(item=>item.pending_id===pending_id);if(row){row.account_scope=account_scope;return true;}return false;},
-    removeUnstartedDraft:pending_id=>{const i=pendingRows.findIndex(row=>row.pending_id===pending_id&&!row.source_id);if(i<0)return false;pendingRows.splice(i,1);return true;},
-    reconcileCaptured:items=>{const before=pendingRows.length;for(let i=pendingRows.length-1;i>=0;i--){const row=pendingRows[i];if(row.source_id&&row.account_scope&&items.filter(item=>item.provider==='chatgpt'&&item.source_id===row.source_id&&item.account_scope===row.account_scope).length===1)pendingRows.splice(i,1);}return before-pendingRows.length;},
-  });
   const window = {
     __TAURI_INTERNALS__: {invoke},
     addEventListener(name, fn) { listeners.set(name, fn); },
     dispatchEvent(event) {
+      if (event.type === 'chat-hub:pending-persistence') pendingPersistence.push(event.detail);
       const result = listeners.get(event.type)?.(event);
       if (result?.then) pending.push(result);
       return true;
@@ -71,17 +68,20 @@ function bootApp({records = () => [], detail = id => ({conversation: {id, title:
     hasUnsupportedContent: () => false, renderMarkdown: () => {},
     updateStatus: async () => {},
     createRowActions: () => ({wrap: (chat, button) => button, close() {}}),
-    createPendingConversationStore,pendingConversationItem:row=>({id:`pending:${row.pending_id}`,pending_id:row.pending_id,source_id:row.source_id||null,account_scope:row.account_scope||null,provider:'chatgpt-pending',title:row.source_id?'ChatGPT conversation':'New ChatGPT conversation',updated_at_ms:row.created_at_ms,pending:true}),
   });
+  Object.defineProperty(window, 'localStorage', {get: getStorage});
+  Object.defineProperty(context, 'localStorage', {get: getStorage});
+  const pendingConversations = fs.readFileSync(`${ROOT}/desktop-ui/pending-conversations.js`, 'utf8')
+    .replaceAll('export function', 'function');
   const tabs = fs.readFileSync(`${ROOT}/desktop-ui/conversation-tabs.js`, 'utf8')
     .replaceAll('export function', 'function');
   const shortcuts = fs.readFileSync(`${ROOT}/desktop-ui/tab-shortcuts.js`, 'utf8')
     .replaceAll('export function', 'function');
   const app = fs.readFileSync(`${ROOT}/desktop-ui/app.js`, 'utf8')
     .replace(/^import .*;\s*$/gm, '') + '\nglobalThis.__tabs = conversationTabs;';
-  vm.runInContext(`${tabs}\n${shortcuts}\n${app}`, context);
+  vm.runInContext(`${tabs}\n${shortcuts}\n${pendingConversations}\n${app}`, context);
   return {
-    tabs: context.__tabs, elements, window,
+    tabs: context.__tabs, elements, window, pendingPersistence,
     async flush() {
       for (let i = 0; i < 10; i++) {
         await Promise.resolve();
@@ -126,6 +126,34 @@ test('a new ChatGPT draft appears in the sidebar immediately, resets filters, an
   captured=true;ui.dispatch('chat-hub:history-updated');await ui.flush();
   rows=ui.elements.get('conversation-list').children;assert.equal(rows.length,1);assert.doesNotMatch(rows[0].className,/pending-conversation/);
   assert.equal(rows[0].children[0].textContent,'Captured chat');
+});
+
+test('app recovers when the localStorage getter threw during startup', async () => {
+  const {createPendingConversationStore} = await import('../desktop-ui/pending-conversations.js');
+  const {formatPendingPersistence} = await import('../desktop-ui/capture-status.js');
+  const storage = memoryStorage();
+  const original = createPendingConversationStore(storage, () => 123).attachProviderConversation('stored', UUID, SCOPE);
+  let unavailable = true;
+  const ui = bootApp({getStorage() {
+    if (unavailable) throw new Error('storage access denied');
+    return storage;
+  }});
+  await ui.flush();
+  assert.match(formatPendingPersistence(ui.pendingPersistence.at(-1)), /could not be saved/);
+  unavailable = false;
+  const second = '123e4567-e89b-12d3-a456-426614174001';
+  ui.dispatch('chat-hub:provider-conversation', {conversationId: second, accountScope: SCOPE});
+  await ui.flush();
+
+  const rows = createPendingConversationStore(storage).list();
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[0], original);
+  assert.equal(rows[1].pending_id, ui.tabs.selected().pendingId);
+  assert.equal(rows[1].source_id, second);
+  assert.equal(rows[1].account_scope, SCOPE);
+  assert.equal(ui.elements.get('conversation-list').children.length, 2);
+  assert.equal(ui.pendingPersistence.at(-1).metadata_persisted, true);
+  assert.doesNotMatch(formatPendingPersistence(ui.pendingPersistence.at(-1)), /could not be saved/);
 });
 
 test('closing an unsent blank draft removes its ephemeral sidebar row',async()=>{

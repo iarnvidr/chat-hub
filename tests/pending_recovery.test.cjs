@@ -201,3 +201,64 @@ test('invalid IDs and unknown account scope cannot claim persistence',async()=>{
   assert.equal(store.reconcileCaptured([{provider:'chatgpt',source_id:ID,account_scope:A}]),0);
   assert.equal(store.persistenceStatus().unknown_scope_count,1);
 });
+
+test('one refresh reconciles both recovered durable rows and session rows',async()=>{
+  const {createPendingConversationStore}=await modulePromise,durable=memory(),storage=faultableStorage(durable);
+  createPendingConversationStore(durable).attachProviderConversation('a',ID,A);
+  storage.failReads=true;
+  const store=createPendingConversationStore(storage);
+  store.attachProviderConversation('b',OTHER_ID,B);
+  assert.equal(storage.writes,0);
+  storage.failReads=false;
+  const removed=store.reconcileCaptured([
+    {provider:'chatgpt',source_id:ID,account_scope:A},
+    {provider:'chatgpt',source_id:OTHER_ID,account_scope:B},
+  ]);
+  assert.deepEqual(store.list(),[]);
+  assert.deepEqual(createPendingConversationStore(durable).list(),[]);
+  assert.equal(storage.writes,1);
+  assert.equal(removed,2);
+  assert.equal(store.persistenceStatus().metadata_persisted,true);
+});
+
+test('refresh retries startup hydration even without session rows',async()=>{
+  const {createPendingConversationStore}=await modulePromise,durable=memory(),storage=faultableStorage(durable);
+  const original=createPendingConversationStore(durable).attachProviderConversation('a',ID,A);
+  storage.failReads=true;
+  const store=createPendingConversationStore(storage);
+  storage.failReads=false;
+  assert.equal(store.reconcileCaptured([
+    {provider:'paseo-chatgpt',source_id:ID,account_scope:A},
+    {provider:'chatgpt',source_id:ID,account_scope:B},
+  ]),0);
+  assert.deepEqual(store.list(),[original]);
+  assert.equal(store.persistenceStatus().metadata_persisted,true);
+  assert.deepEqual(createPendingConversationStore(durable).list(),[original]);
+});
+
+test('refresh alone can drop an already saved durable row after failed startup hydration',async()=>{
+  const {createPendingConversationStore}=await modulePromise,durable=memory(),storage=faultableStorage(durable);
+  createPendingConversationStore(durable).attachProviderConversation('a',ID,A);
+  storage.failReads=true;
+  const store=createPendingConversationStore(storage);
+  storage.failReads=false;
+  assert.equal(store.reconcileCaptured([{provider:'chatgpt',source_id:ID,account_scope:A}]),1);
+  assert.deepEqual(store.list(),[]);
+  assert.deepEqual(createPendingConversationStore(durable).list(),[]);
+});
+
+test('recovery checks merge capacity after dropping a saved durable row',async()=>{
+  const {createPendingConversationStore}=await modulePromise,durable=memory(),storage=faultableStorage(durable);
+  const retained=Array.from({length:999},(_,i)=>({
+    pending_id:`stored-${i}`,source_id:OTHER_ID,account_scope:A,created_at_ms:i,
+  }));
+  durable.setItem(KEY,JSON.stringify([{pending_id:'a',source_id:ID,account_scope:A,created_at_ms:0},...retained]));
+  storage.failReads=true;
+  const store=createPendingConversationStore(storage);
+  const attached=store.attachProviderConversation('b',ID,B);
+  storage.failReads=false;
+  assert.equal(store.reconcileCaptured([{provider:'chatgpt',source_id:ID,account_scope:A}]),1);
+  assert.equal(store.persistenceStatus().metadata_persisted,true);
+  assert.deepEqual(store.list(),[...retained,attached]);
+  assert.deepEqual(createPendingConversationStore(durable).list(),[...retained,attached]);
+});

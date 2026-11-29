@@ -21,6 +21,15 @@ pub fn normalize_chatgpt_document(
     normalize_chatgpt_document_in_scope(doc, parser, observed_ms, "provisional:default")
 }
 
+/// Resolve the same source identity for graph normalization and history membership admission.
+pub fn chatgpt_source_id(doc: &Value) -> Option<&str> {
+    ["conversation_id", "id"].into_iter().find_map(|field| {
+        doc.get(field)
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+    })
+}
+
 pub fn normalize_chatgpt_document_in_scope(
     doc: &Value,
     parser: &str,
@@ -35,15 +44,7 @@ pub fn normalize_chatgpt_document_in_scope(
         .get("mapping")
         .and_then(Value::as_object)
         .ok_or_else(|| NormalizationError("missing mapping object".into()))?;
-    let source_id = doc
-        .get("conversation_id")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            doc.get("id")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-        })
+    let source_id = chatgpt_source_id(doc)
         .ok_or_else(|| NormalizationError("missing conversation id".into()))?;
     let mut graph = Vec::new();
     for (node_id, node) in mapping {

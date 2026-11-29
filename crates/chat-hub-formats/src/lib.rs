@@ -2,7 +2,7 @@
 
 mod normalization;
 pub use normalization::{
-    normalize_chatgpt_document, normalize_chatgpt_document_in_scope, parse_event,
+    chatgpt_source_id, normalize_chatgpt_document, normalize_chatgpt_document_in_scope, parse_event,
     NormalizationError,
 };
 

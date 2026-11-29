@@ -1,5 +1,5 @@
 //! Bounded provider ingestion shared by CLI and HTTP adapters; persistence is delegated to Store.
-use chat_hub_formats::validate_input_size as check_size;
+use chat_hub_formats::{chatgpt_source_id, validate_input_size as check_size};
 pub use chat_hub_formats::{
     parse_export, read_input, validate_input_size, ImportError, ImportReceipt, ItemError,
     MAX_BYTES, MAX_ENTRIES, MAX_IMPORT_BYTES,
@@ -94,8 +94,8 @@ pub fn import_chatgpt_history(
     if catalog.len() > MAX_ENTRIES || memberships.len() > MAX_ENTRIES {
         return Err(invalid());
     }
-    // Sidebar title refresh requires an observed scope. Reject it before committing graphs.
-    if !catalog.is_empty() && observed_hash.is_none() {
+    // OAuth fallback imports graphs only. Reject project metadata before committing graphs.
+    if observed_hash.is_none() && (!catalog.is_empty() || !memberships.is_empty()) {
         return Err(invalid());
     }
     let mut titles = std::collections::HashMap::<String, Option<String>>::new();
@@ -160,18 +160,29 @@ pub fn import_chatgpt_history(
         .into_iter()
         .map(|(source_id, title)| crate::store::ProjectTitle { source_id, title })
         .collect::<Vec<_>>();
-    let entries = envelope
-        .get("conversations")
-        .and_then(Value::as_array)
-        .ok_or_else(invalid)?;
-    let (receipt, failed_items) = if entries.is_empty() {
-        (ImportReceipt::default(), Vec::new())
-    } else {
-        import_scoped_detailed(store, bytes, scope, "chatgpt-history-v1", false)?
-    };
+    let entries = parse_export(bytes)?;
+    // A graph chunk may map incoming items (including items that fail independently)
+    // or conversations already stored under this exact account. Keep the existing
+    // metadata-only behavior of ignoring targets that have not arrived yet.
+    if !entries.is_empty() && !mappings.is_empty() {
+        let incoming_ids = entries
+            .iter()
+            .filter_map(chatgpt_source_id)
+            .collect::<std::collections::HashSet<_>>();
+        for mapping in &mappings {
+            if !incoming_ids.contains(mapping.source_id.as_str())
+                && !store
+                    .contains_source("chatgpt", scope, &mapping.source_id)
+                    .map_err(|_| invalid())?
+            {
+                return Err(invalid());
+            }
+        }
+    }
+    let (receipt, failed_items) = ingest_entries(store, &entries, scope, "chatgpt-history-v1", false);
     let failed_source_ids = failed_items
         .into_iter()
-        .filter_map(|index| entries.get(index).and_then(history_source_id))
+        .filter_map(|index| entries.get(index).and_then(chatgpt_source_id))
         .collect::<std::collections::HashSet<_>>();
     let mut applicable_mappings = Vec::with_capacity(mappings.len());
     for mapping in mappings {
@@ -180,7 +191,7 @@ pub fn import_chatgpt_history(
             .map_err(|_| invalid())?;
         if exists {
             applicable_mappings.push(mapping);
-        } else if !entries.is_empty() && !failed_source_ids.contains(&mapping.source_id) {
+        } else if !entries.is_empty() && !failed_source_ids.contains(mapping.source_id.as_str()) {
             return Err(invalid());
         }
     }
@@ -195,20 +206,6 @@ pub fn import_chatgpt_history(
     Ok(receipt)
 }
 
-fn history_source_id(document: &Value) -> Option<String> {
-    document
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty() && id.len() <= 512)
-        .or_else(|| {
-            document
-                .get("conversation_id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty() && id.len() <= 512)
-        })
-        .map(ToOwned::to_owned)
-}
-
 fn import_scoped(
     store: &mut crate::store::Store,
     bytes: &[u8],
@@ -216,18 +213,18 @@ fn import_scoped(
     parser: &str,
     cached: bool,
 ) -> Result<ImportReceipt, ImportError> {
-    import_scoped_detailed(store, bytes, scope, parser, cached).map(|(receipt, _)| receipt)
+    let entries = parse_export(bytes)?;
+    Ok(ingest_entries(store, &entries, scope, parser, cached).0)
 }
 
-fn import_scoped_detailed(
+fn ingest_entries(
     store: &mut crate::store::Store,
-    bytes: &[u8],
+    entries: &[Value],
     scope: &str,
     parser: &str,
     cached: bool,
-) -> Result<(ImportReceipt, Vec<usize>), ImportError> {
+) -> (ImportReceipt, Vec<usize>) {
     use crate::store::IngestOutcome;
-    let entries = parse_export(bytes)?;
     let mut receipt = ImportReceipt::default();
     let mut failed_items = Vec::new();
     for (item_index, doc) in entries.iter().enumerate() {
@@ -277,7 +274,7 @@ fn import_scoped_detailed(
             }
         }
     }
-    Ok((receipt, failed_items))
+    (receipt, failed_items)
 }
 
 fn ingest_cached_if_changed(

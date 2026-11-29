@@ -21,9 +21,7 @@ function providerLabel(provider) {
   return {'chatgpt':'ChatGPT', 'paseo-chatgpt':'ChatGPT · imported', 'paseo-codex_local':'Codex local · imported', 'paseo-codex_cloud':'Codex cloud · imported'}[provider] || provider || 'Unknown provider';
 }
 const projectNames = new Map();
-let pendingConversationStore;
-try { pendingConversationStore=createPendingConversationStore(window.localStorage); }
-catch { pendingConversationStore=createPendingConversationStore(null); }
+const pendingConversationStore=createPendingConversationStore();
 const rowActions = createRowActions({invoke, onChanged: () => window.dispatchEvent(new Event('chat-hub:history-updated'))});
 function projectLabel(project) {
   return project.display_name || project.title || projectNames.get(project.project_key) || 'Project name pending';

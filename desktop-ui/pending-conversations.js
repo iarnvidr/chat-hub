@@ -42,9 +42,9 @@ export function createPendingConversationStore(storage,now=()=>Date.now()) {
   const initial=readDurable();
   if(initial!==null){rows=initial;baselineLoaded=true;}
 
-  function recoverBaseline(){
+  function recoverBaseline(keep=()=>true){
     const durable=readDurable();
-    if(durable===null)return false;
+    if(durable===null)return null;
     // A pending ID identifies the row. A provider UUID alone does not identify
     // its owner, and an unknown session scope must not erase durable ownership.
     const merged=new Map(durable.map(row=>[row.pending_id,row]));
@@ -54,18 +54,19 @@ export function createPendingConversationStore(storage,now=()=>Date.now()) {
       else if(row.source_id!==saved.source_id||
           (row.account_scope&&saved.account_scope&&row.account_scope!==saved.account_scope)) {
         persistenceCode='pending_storage_unavailable';
-        return false;
+        return null;
       } else if(row.account_scope&&!saved.account_scope) {
         merged.set(row.pending_id,{...saved,account_scope:row.account_scope});
       }
     }
-    // Use the same session limit as createDraft, including unattached drafts.
-    if(merged.size>MAX_PENDING){persistenceCode='pending_capacity_exceeded';return false;}
-    rows=[...merged.values()];
+    // Count the surviving rows against the session limit, including drafts.
+    const retained=[...merged.values()].filter(keep);
+    if(retained.length>MAX_PENDING){persistenceCode='pending_capacity_exceeded';return null;}
+    rows=retained;
     // Keep the validated baseline even if setItem fails. A failed write does
     // not make this session forget the durable rows it must preserve.
     baselineLoaded=true;
-    return true;
+    return merged.size-retained.length;
   }
   function persistenceStatus(){
     return {code:persistenceCode,metadata_persisted:persistenceCode===null,
@@ -79,7 +80,7 @@ export function createPendingConversationStore(storage,now=()=>Date.now()) {
   }
   function persist(){
     // Never treat unread or invalid durable metadata as an empty baseline.
-    if(!baselineLoaded&&!recoverBaseline()){notify();return false;}
+    if(!baselineLoaded&&recoverBaseline()===null){notify();return false;}
     try {
       const durable=rows.filter(row=>validSourceId(row.source_id));
       if(!storage || typeof storage.setItem!=='function')throw new Error('unavailable');
@@ -129,13 +130,20 @@ export function createPendingConversationStore(storage,now=()=>Date.now()) {
   }
   function reconcileCaptured(items){
     const source=Array.isArray(items)?items:[];
-    const before=rows.length;
-    rows=rows.filter(row=>!row.source_id||!row.account_scope||!source.some(item=>
-      item?.provider==='chatgpt'&&item.source_id===row.source_id&&item.account_scope===row.account_scope));
     // More than one saved copy with the exact same provider/account/source still
     // proves persistence. Display deduplication is a separate concern (#37).
+    const keep=row=>!row.source_id||!row.account_scope||!source.some(item=>
+      item?.provider==='chatgpt'&&item.source_id===row.source_id&&item.account_scope===row.account_scope);
+    if(!baselineLoaded){
+      // Apply this refresh to the merged baseline before admitting or writing it.
+      const removed=recoverBaseline(keep);
+      if(removed!==null){persist();return removed;}
+    }
+    const before=rows.length;
+    rows=rows.filter(keep);
     const removed=before-rows.length;
-    if(removed)persist();
+    if(!baselineLoaded)notify(); // The durable baseline is still unverified.
+    else if(removed)persist();
     return removed;
   }
   notify();
