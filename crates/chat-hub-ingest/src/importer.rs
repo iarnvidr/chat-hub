@@ -70,8 +70,8 @@ pub fn import_chatgpt_history(
         .get("account_scope")
         .and_then(Value::as_str)
         .ok_or_else(invalid)?;
-    let hash = scope
-        .strip_prefix("chatgpt:observed:")
+    let observed_hash = scope.strip_prefix("chatgpt:observed:");
+    let hash = observed_hash
         .or_else(|| scope.strip_prefix("chatgpt:oauth:"))
         .ok_or_else(invalid)?;
     if hash.len() != 64
@@ -92,6 +92,10 @@ pub fn import_chatgpt_history(
         _ => return Err(invalid()),
     };
     if catalog.len() > MAX_ENTRIES || memberships.len() > MAX_ENTRIES {
+        return Err(invalid());
+    }
+    // Sidebar title refresh requires an observed scope. Reject it before committing graphs.
+    if !catalog.is_empty() && observed_hash.is_none() {
         return Err(invalid());
     }
     let mut titles = std::collections::HashMap::<String, Option<String>>::new();
@@ -180,9 +184,11 @@ pub fn import_chatgpt_history(
             return Err(invalid());
         }
     }
-    store
-        .apply_project_titles("chatgpt", scope, &project_titles)
-        .map_err(|_| invalid())?;
+    if !project_titles.is_empty() {
+        store
+            .apply_project_titles("chatgpt", scope, &project_titles)
+            .map_err(|_| invalid())?;
+    }
     store
         .apply_project_memberships("chatgpt", scope, &applicable_mappings)
         .map_err(|_| invalid())?;

@@ -1,6 +1,8 @@
 use chat_hub::{capture, importer, store::Store};
 use serde_json::{json, Value};
 
+mod common;
+
 fn graph() -> Value {
     serde_json::from_slice::<Value>(include_bytes!("fixtures/chatgpt-export/array.json")).unwrap()
         [0]
@@ -12,6 +14,76 @@ fn envelope(scope: &str, doc: &Value) -> Vec<u8> {
         &json!({"format":"chat-hub-history-v1", "account_scope":scope, "conversations":[doc]}),
     )
     .unwrap()
+}
+
+#[test]
+fn fallback_oauth_graph_import_reports_imported_then_unchanged() {
+    let mut store = Store::in_memory().unwrap();
+    let scope = format!("chatgpt:oauth:{}", "a".repeat(64));
+    let bytes = envelope(&scope, &graph());
+
+    let first = importer::import_chatgpt_history(&mut store, &bytes).unwrap();
+    assert_eq!(
+        first,
+        importer::ImportReceipt {
+            imported: 1,
+            ..Default::default()
+        }
+    );
+    let revision = store.library_revision().unwrap();
+
+    let replay = importer::import_chatgpt_history(&mut store, &bytes).unwrap();
+    assert_eq!(
+        replay,
+        importer::ImportReceipt {
+            unchanged: 1,
+            ..Default::default()
+        }
+    );
+    assert_eq!(store.library_revision().unwrap(), revision);
+    let rows = store.library_snapshot().unwrap().conversations;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["account_scope"], scope);
+}
+
+#[test]
+fn fallback_oauth_title_catalog_is_rejected_before_graph_import() {
+    let dir = common::temp_dir("chatgpt-history-oauth-titles");
+    let path = dir.join("library.sqlite");
+    let mut store = Store::open(path.to_str().unwrap()).unwrap();
+    let inspector =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let row_counts = || -> (i64, i64, i64) {
+        inspector
+            .query_row(
+                "SELECT (SELECT count(*) FROM conversations),
+                        (SELECT count(*) FROM observations),
+                        (SELECT count(*) FROM projects)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap()
+    };
+    let scope = format!("chatgpt:oauth:{}", "a".repeat(64));
+    let mut body: Value = serde_json::from_slice(&envelope(&scope, &graph())).unwrap();
+    body["project_catalog"] = json!([{"id":"project-1","title":"Project one"}]);
+
+    let before_revision = store.library_revision().unwrap();
+    let before_counts = row_counts();
+    let result = importer::import_chatgpt_history(&mut store, &serde_json::to_vec(&body).unwrap());
+    let after_revision = store.library_revision().unwrap();
+    let after_counts = row_counts();
+    drop(inspector);
+    drop(store);
+    std::fs::remove_dir_all(dir).unwrap();
+
+    assert_eq!(result.unwrap_err().code, "invalid_request");
+    assert_eq!(
+        after_counts, before_counts,
+        "conversation, observation, project rows"
+    );
+    assert_eq!(after_revision, before_revision);
 }
 
 #[test]
