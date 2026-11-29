@@ -11,7 +11,8 @@ export function normalizeSearch(response) {
     const summary = hit.conversation;
     if (!summary || typeof summary !== 'object') throw new Error('Invalid search hit');
     return { ...summary, snippet: hit.snippet, score: hit.score,
-      selected_branch: hit.selected_branch, search_node_id: hit.node_id ?? null,
+      selected_branch: hit.selected_branch, search_conversation_id: hit.matched_conversation_id ?? summary.id,
+      search_node_id: hit.node_id ?? null,
       search_message_id: hit.message_id ?? null, search_leaf_node_id: hit.leaf_node_id ?? null,
       search_hit: true };
   }) };
@@ -50,6 +51,10 @@ export function httpBridge({ fetchImpl = globalThis.fetch, base = '' } = {}) {
       return request(`/api/bridge/${command}`, { method: 'POST', body: JSON.stringify({ args }) });
     },
     capabilities() { return request('/api/capabilities'); },
+    liveStatus() { return request('/api/live/status'); },
+    sendPrompt(conversationId, text) {
+      return request('/api/live/prompt', { method: 'POST', body: JSON.stringify({ conversation_id: conversationId, text }) });
+    },
     login(token) { return request('/api/session', { method: 'POST', body: JSON.stringify({ token }) }); },
     logout() { return request('/api/session', { method: 'DELETE', headers: { 'X-CSRF-Token': csrfToken() } }); },
   };
