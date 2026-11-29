@@ -3,32 +3,70 @@ const conversationId=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const accountScope=/^chatgpt:observed:[0-9a-f]{64}$/;
 const MAX_PENDING=1_000;
 const validPendingId=value=>typeof value==='string'&&value.length>0&&value.length<=160;
+const validSourceId=value=>typeof value==='string'&&conversationId.test(value);
+const validScope=value=>typeof value==='string'&&accountScope.test(value);
 
 function validRow(value) {
   return value && typeof value==='object' && !Array.isArray(value) &&
-    validPendingId(value.pending_id) && conversationId.test(value.source_id||'') &&
-    (value.account_scope===null || accountScope.test(value.account_scope)) &&
+    validPendingId(value.pending_id) && validSourceId(value.source_id) &&
+    (value.account_scope===null || validScope(value.account_scope)) &&
     Number.isSafeInteger(value.created_at_ms) && value.created_at_ms>=0;
 }
 
 export function createPendingConversationStore(storage,now=()=>Date.now()) {
-  let rows=[],persistenceCode=null;
-  // Access to the localStorage property itself can throw in restricted webviews.
-  try {
-    if(storage===undefined)storage=globalThis.localStorage;
-    if(!storage || typeof storage.getItem!=='function' || typeof storage.setItem!=='function') {
-      persistenceCode='pending_storage_unavailable';
-    } else {
-      const text=storage.getItem(STORAGE_KEY)||'[]';
+  let rows=[],persistenceCode=null,baselineLoaded=false;
+  function readDurable(){
+    // Access to the localStorage property itself can throw in restricted webviews.
+    try {
+      if(storage===undefined)storage=globalThis.localStorage;
+      if(!storage || typeof storage.getItem!=='function' || typeof storage.setItem!=='function') {
+        persistenceCode='pending_storage_unavailable';
+        return null;
+      }
+      const text=storage.getItem(STORAGE_KEY);
+      if(text===null)return [];
       let parsed;
-      try { parsed=JSON.parse(text); } catch { persistenceCode='pending_storage_invalid'; }
+      if(typeof text==='string'){
+        try { parsed=JSON.parse(text); } catch { /* invalid below */ }
+      }
       if(!Array.isArray(parsed)||parsed.some(row=>!validRow(row))) {
         persistenceCode='pending_storage_invalid';
       } else if(parsed.length>MAX_PENDING) {
         persistenceCode='pending_capacity_exceeded';
-      } else rows=parsed.map(row=>({...row}));
+      } else if(new Set(parsed.map(row=>row.pending_id)).size!==parsed.length) {
+        persistenceCode='pending_storage_invalid';
+      } else return parsed;
+    } catch { persistenceCode='pending_storage_unavailable'; }
+    return null;
+  }
+  const initial=readDurable();
+  if(initial!==null){rows=initial;baselineLoaded=true;}
+
+  function recoverBaseline(){
+    const durable=readDurable();
+    if(durable===null)return false;
+    // A pending ID identifies the row. A provider UUID alone does not identify
+    // its owner, and an unknown session scope must not erase durable ownership.
+    const merged=new Map(durable.map(row=>[row.pending_id,row]));
+    for(const row of rows){
+      const saved=merged.get(row.pending_id);
+      if(!saved)merged.set(row.pending_id,row);
+      else if(row.source_id!==saved.source_id||
+          (row.account_scope&&saved.account_scope&&row.account_scope!==saved.account_scope)) {
+        persistenceCode='pending_storage_unavailable';
+        return false;
+      } else if(row.account_scope&&!saved.account_scope) {
+        merged.set(row.pending_id,{...saved,account_scope:row.account_scope});
+      }
     }
-  } catch { persistenceCode='pending_storage_unavailable'; }
+    // Use the same session limit as createDraft, including unattached drafts.
+    if(merged.size>MAX_PENDING){persistenceCode='pending_capacity_exceeded';return false;}
+    rows=[...merged.values()];
+    // Keep the validated baseline even if setItem fails. A failed write does
+    // not make this session forget the durable rows it must preserve.
+    baselineLoaded=true;
+    return true;
+  }
   function persistenceStatus(){
     return {code:persistenceCode,metadata_persisted:persistenceCode===null,
       pending_count:rows.filter(row=>row.source_id).length,
@@ -40,12 +78,10 @@ export function createPendingConversationStore(storage,now=()=>Date.now()) {
     }
   }
   function persist(){
-    // Do not overwrite a corrupt/over-capacity record with an empty replacement.
-    // It may be the only remaining record of conversations awaiting recovery.
-    if(['pending_storage_invalid','pending_capacity_exceeded'].includes(persistenceCode)){notify();return false;}
+    // Never treat unread or invalid durable metadata as an empty baseline.
+    if(!baselineLoaded&&!recoverBaseline()){notify();return false;}
     try {
-      const durable=rows.filter(row=>conversationId.test(row.source_id||''));
-      if(durable.length>MAX_PENDING){persistenceCode='pending_capacity_exceeded';notify();return false;}
+      const durable=rows.filter(row=>validSourceId(row.source_id));
       if(!storage || typeof storage.setItem!=='function')throw new Error('unavailable');
       storage.setItem(STORAGE_KEY,JSON.stringify(durable));
       persistenceCode=null;
@@ -67,10 +103,10 @@ export function createPendingConversationStore(storage,now=()=>Date.now()) {
     return {...row};
   }
   function attachProviderConversation(pendingId,sourceId,scope){
-    if(!validPendingId(pendingId)||!conversationId.test(sourceId||''))return null;
+    if(!validPendingId(pendingId)||!validSourceId(sourceId))return null;
     let row=rows.find(item=>item.pending_id===pendingId);
     if(!row){if(!createDraft(pendingId))return null;row=rows.find(item=>item.pending_id===pendingId);}
-    const incomingScope=accountScope.test(scope||'')?scope:null;
+    const incomingScope=validScope(scope)?scope:null;
     // Navigation events often arrive before the account probe. An unknown scope
     // is not evidence of an account change and must not erase known ownership.
     if(row.source_id===sourceId&&row.account_scope&&incomingScope&&row.account_scope!==incomingScope)return null;
@@ -78,11 +114,11 @@ export function createPendingConversationStore(storage,now=()=>Date.now()) {
     row.source_id=sourceId;
     row.account_scope=incomingScope||retainedScope;
     persist();
-    return {...row};
+    return get(pendingId);
   }
   function setAccountScope(pendingId,scope){
     const row=rows.find(item=>item.pending_id===pendingId);
-    if(!row||!conversationId.test(row.source_id||'')||!accountScope.test(scope||''))return false;
+    if(!row||!validSourceId(row.source_id)||!validScope(scope))return false;
     if(row.account_scope&&row.account_scope!==scope)return false;
     row.account_scope=scope;persist();return true;
   }
@@ -98,8 +134,9 @@ export function createPendingConversationStore(storage,now=()=>Date.now()) {
       item?.provider==='chatgpt'&&item.source_id===row.source_id&&item.account_scope===row.account_scope));
     // More than one saved copy with the exact same provider/account/source still
     // proves persistence. Display deduplication is a separate concern (#37).
-    if(rows.length!==before)persist();
-    return before-rows.length;
+    const removed=before-rows.length;
+    if(removed)persist();
+    return removed;
   }
   notify();
   return {list,get,createDraft,attachProviderConversation,setAccountScope,removeUnstartedDraft,reconcileCaptured,persistenceStatus};
