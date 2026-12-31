@@ -43,7 +43,7 @@ async def check_perplexity(root: Path) -> None:
         document.querySelector('textarea').addEventListener('keydown', event => {
             if (event.key !== 'Enter') return;
             event.preventDefault();
-            history.replaceState(null, '', '/search/synthetic-thread');
+            history.replaceState(null, '', '/session/synthetic-thread');
             const q = document.createElement('p'), a = document.createElement('p');
             q.dataset.testid = 'user-query';
             a.dataset.testid = 'answer';

@@ -57,6 +57,9 @@ export function httpBridge({ fetchImpl = globalThis.fetch, base = '' } = {}) {
         method:'POST', redirect:'error', body:JSON.stringify({action, value}),
       });
     },
+    perplexityHistory(refresh = false) {
+      return request('/api/live/perplexity/history', refresh ? {method:'POST', body:'{}'} : {});
+    },
     startPerplexity(slug, text) {
       return request('/api/live/perplexity', {method:'POST', body:JSON.stringify({slug, text})});
     },

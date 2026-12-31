@@ -1,5 +1,5 @@
 export function perplexityThread(value) {
-  const slug = typeof value === 'string' && value.match(/^https:\/\/www\.perplexity\.ai\/search\/([a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,199})\/?(?:[?#].*)?$/)?.[1];
+  const slug = typeof value === 'string' && value.match(/^https:\/\/www\.perplexity\.ai\/(?:search|session)\/([a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,199})\/?(?:[?#].*)?$/)?.[1];
   return slug && !slug.includes('..') ? slug : null;
 }
 

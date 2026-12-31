@@ -8,6 +8,47 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server-browser"))
 from main import status_server
 from perplexity import HOME, PerplexityJobs, allowed, target, thread
+from history import catalog, transcript
+
+
+class Library(unittest.IsolatedAsyncioTestCase):
+    url = HOME
+
+    async def evaluate(self, script, args):
+        self.calls.append(args)
+        return [200, self.pages.pop(0)]
+
+    async def test_history_keeps_only_the_transcript_in_chronological_order(self):
+        self.calls = []
+        def entry(n):
+            return dict(backend_uuid=str(n), thread_url_slug="thread", query_str=f"Query {n}",
+                        entry_created_datetime=f"2025-01-0{n}T12:00:00Z",
+                        read_write_token="never forward", blocks=[
+                            dict(intended_usage="ask_text_0_markdown", markdown_block=dict(answer="section")),
+                            dict(intended_usage="ask_text", markdown_block=dict(answer=f"Answer {n}"))])
+        self.pages = [dict(entries=[entry(2)], has_next_page=True), dict(entries=[entry(1)])]
+        result = await transcript(self, "thread")
+        self.assertIn("offset=1&", self.calls[-1][0])
+        self.assertEqual(result["turns"], [("Query 1", "Answer 1"), ("Query 2", "Answer 2")])
+        self.assertNotIn("never forward", json.dumps(result))
+        self.pages = [dict(entries=[entry(1), entry(1)])]
+        with self.assertRaises(ValueError):
+            await transcript(self, "thread")
+        self.pages = [dict(entries=[entry(1)])]
+        with self.assertRaises(ValueError):
+            await transcript(self, "different")
+
+    async def test_private_catalog_and_origin(self):
+        self.calls = []
+        self.pages = [[dict(slug="thread", read_write_token="private", query_count=2)]]
+        self.assertEqual(await catalog(self, 50, "oldest"),
+                         {"items": [{"slug": "thread", "count": 2, "revision": None}]})
+        self.assertTrue(self.calls[0][1]["ascending"])
+        self.assertEqual(self.calls[0][1]["offset"], 50)
+        self.url = "https://example.test/"
+        with self.assertRaises(ValueError):
+            await catalog(self, 0, "newest")
+        self.assertEqual(len(self.calls), 1)
 
 
 class Policy(unittest.TestCase):
@@ -17,6 +58,10 @@ class Policy(unittest.TestCase):
                 target(bad)
         self.assertEqual(target(None), HOME)
         self.assertEqual(thread(target("synthetic-q_3.4") + "?ignored"), "synthetic-q_3.4")
+        self.assertEqual(thread(HOME + "session/redirected-1?ignored"), "redirected-1")
+        for bad in [HOME + "session/../", HOME + "session/a/b", "https://example.test/session/x"]:
+            with self.assertRaises(ValueError):
+                thread(bad)
         self.assertTrue(allowed(HOME, "document", True))
         self.assertTrue(allowed("https://cdn.perplexity.ai/x.js", "script", False))
         for bad in ["https://www.perplexity.ai.evil.test/", "http://www.perplexity.ai/",
@@ -76,6 +121,7 @@ class Sidecar(unittest.IsolatedAsyncioTestCase):
         endpoint = "/perplexity/session"
         request = {"action": "email", "value": "owner@example.test"}
         self.assertEqual((await self.call(request, secret="wrong", path=endpoint))[0], 401)
+        self.assertEqual((await self.call(request, secret="wrong", path="/perplexity/history"))[0], 401)
         self.assertEqual(await self.call({"action": "check"}, path=endpoint),
                          (200, {"state": "needs_sign_in"}))
         self.assertEqual(await self.call(request, path=endpoint), (200, {"state": "code"}))

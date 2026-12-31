@@ -139,6 +139,24 @@ impl Store {
         self.connection.get_interrupt_handle()
     }
 
+    /// Resume a library import using only the latest committed source revisions.
+    pub fn cached_revisions(
+        &self,
+        provider: &str,
+        account_scope: &str,
+        parser: &str,
+    ) -> Result<std::collections::HashMap<String, String>> {
+        let mut stmt = self.connection.prepare(
+            "SELECT c.source_id,o.source_time FROM conversations c
+             JOIN observations o ON o.id=(SELECT max(id) FROM observations WHERE conversation_id=c.id)
+             WHERE c.provider=?1 AND c.account_scope=?2 AND o.parser=?3 AND o.source_time IS NOT NULL",
+        )?;
+        let rows = stmt.query_map(params![provider, account_scope, parser], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Check a provider/account-scoped identity without exposing SQL to importers.
     pub fn contains_source(
         &self,
