@@ -8,7 +8,7 @@ if (window.ChatHub?.transport === 'http') {
   function refresh() {
     const caps = window.ChatHub.capabilities;
     if (!caps) return;
-    const providers = caps.perplexity ? 'ChatGPT and Perplexity' : 'ChatGPT';
+    const providers = caps.perplexity_only ? 'Perplexity' : caps.perplexity ? 'ChatGPT and Perplexity' : 'ChatGPT';
     mode.textContent = (caps.live ? providers + ' chats are enabled. ' : 'This server is in library-only mode. ') +
       'Reading saved chats requires a server connection.';
     const offer = !installed && caps.service_worker === true && !caps.dev_mode;

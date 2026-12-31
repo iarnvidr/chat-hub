@@ -11,8 +11,8 @@ history current.
 
 No screencast, canvas, frame or input gateway, KasmVNC, iframe, CDP port or
 script-evaluation surface. No sign-in happens inside a viewable browser, and no
-PAC file or CA is installed on the owner's devices. A sign-in helper is a separate
-later change; until then the profile must be seeded by the operator.
+PAC file or CA is installed on the owner's devices. The ChatGPT profile must be
+provisioned separately. Perplexity has a dedicated email sign-in flow below.
 
 ## Prompt flow and live view
 
@@ -83,6 +83,7 @@ The operator deploys these; this repository does not.
 | `CHAT_HUB_BROWSER_URL` | web | sidecar URL, `http://<loopback IP>:<port>`, default `http://127.0.0.1:8790` |
 | `CHAT_HUB_SWEEP_INTERVAL_SECONDS` | browser | base sweep interval (jittered +/-20%), default 1800 |
 | `CHAT_HUB_PERPLEXITY` | both | `1` enables the optional Perplexity web profile and composer. Default off. |
+| `CHAT_HUB_PERPLEXITY_ONLY` | both | `1` disables the ChatGPT sweep and prompt path. Requires the Perplexity flag. |
 
 ### Perplexity web account (experimental)
 
@@ -92,10 +93,12 @@ processes. The server requires a writable private library. Keep library-only
 previews in their existing mode. No Sonar key is used.
 
 The browser starts a separate persistent profile under
-`$CHAT_HUB_BROWSER_ROOT/perplexity/profile` on first use. As with ChatGPT,
-the operator must provision a signed-in Chromium profile on the server
-before use. Keep the profile private to the browser user. The PWA has no
-sign-in, cookie upload or remote browser surface. An unrecognized account
+`$CHAT_HUB_BROWSER_ROOT/perplexity/profile` on first use. Open **Settings →
+Perplexity** in the authenticated PWA. Check the connection, request an email
+code and enter the code there. The owner-only session bridge enters the
+values in the provider's page over HTTPS. It accepts no passwords, login links,
+cookies or scripts. Keep the profile private to the browser user. The PWA
+does not display the remote browser. An unrecognized account
 control or a signed-out page prevents submission. The proxy tunnels TLS
 for Perplexity. This adapter reads the rendered questions and answers.
 
@@ -158,7 +161,7 @@ deduplicates. Compressed responses are forwarded but reported as unsupported by 
 
 `starting`, `sweeping`, `idle`, `needs_sign_in` (login page or login button seen; the collector
 never signs in and retries on the next interval) and `error` (a sweep failed; the next interval
-retries). Sign-in is a later change; until then the profile must be seeded by the operator. The live
+retries). ChatGPT sign-in requires a profile seeded by the operator. The live
 state reported to the PWA is `busy` while a prompt runs, `needs_sign_in` (also after a prompt found the
 login page), `error` (the last prompt failed) or `idle`. The PWA tells the owner to sign in with the local
 helper, which this repository does not provide yet.

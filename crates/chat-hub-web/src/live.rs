@@ -68,7 +68,12 @@ impl Live {
         path: &str,
         body: &[u8],
     ) -> Result<(u16, Vec<u8>), ()> {
-        tokio::time::timeout(SIDECAR_TIMEOUT, self.exchange(method, path, body))
+        let timeout = if path == "/perplexity/session" {
+            Duration::from_secs(55)
+        } else {
+            SIDECAR_TIMEOUT
+        };
+        tokio::time::timeout(timeout, self.exchange(method, path, body))
             .await
             .map_err(|_| ())?
     }
@@ -208,6 +213,9 @@ pub async fn status(State(state): State<WebState>, headers: HeaderMap) -> Respon
 }
 
 pub async fn prompt(State(state): State<WebState>, headers: HeaderMap, body: Bytes) -> Response {
+    if env::var("CHAT_HUB_PERPLEXITY_ONLY").as_deref() == Ok("1") {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     // Same session/CSRF check as the bridge; the origin middleware already ran.
     if let Err(status) = check_bridge_access(&state, &headers) {
         return status.into_response();

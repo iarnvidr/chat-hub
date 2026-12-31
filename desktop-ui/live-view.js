@@ -20,12 +20,13 @@ let started = false;
 let generation = 0;
 const isPerplexity = () => $('live-provider').value !== 'chatgpt';
 const canUsePerplexity = () => window.ChatHub?.capabilities?.perplexity === true;
+const onlyPerplexity = () => window.ChatHub?.capabilities?.perplexity_only === true;
 function threadId() {
   if (canUsePerplexity() && current?.provider === 'perplexity') {
     return perplexityThread('https://www.perplexity.ai/search/' + current.source_id) === current.source_id
       ? current.source_id : null;
   }
-  return chatgptConversationId(current);
+  return onlyPerplexity() ? null : chatgptConversationId(current);
 }
 
 const available = () => liveAvailable({
@@ -83,7 +84,7 @@ function openPanel(nextMode, nextTarget) {
   reloadTimers.forEach(clearTimeout);
   window.dispatchEvent(new Event('chat-hub:show-local'));
   document.body.classList.add('mobile-reader');
-  $('live-provider').value = nextTarget && current?.provider === 'perplexity' ? 'perplexity' : 'chatgpt';
+  $('live-provider').value = onlyPerplexity() || (nextTarget && current?.provider === 'perplexity') ? 'perplexity' : 'chatgpt';
   $('live-status').textContent = '';
   $('live-text').value = '';
   mode = nextMode;
@@ -155,7 +156,8 @@ async function sendPerplexity(text) {
         continue;
       }
       if (result.state === 'needs_sign_in') {
-        status.textContent = 'Sign in to Perplexity in the server browser profile first.';
+        status.textContent = 'Connect Perplexity in Settings, then send again.';
+        $('connect-perplexity').hidden = false;
         return;
       }
       break;
@@ -197,6 +199,10 @@ function start() {
   if (started || !available()) return;
   started = true;
   showControls();
+  if (onlyPerplexity()) {
+    $('live-provider').querySelector('[value="chatgpt"]').remove();
+    return;
+  }
   connectLiveStream({EventSource: window.EventSource, dispatch});
   refreshStatus();
   setInterval(() => { if (!$('live-panel').hidden && !document.hidden) refreshStatus(); }, 20_000);
@@ -216,6 +222,14 @@ if (typeof document !== 'undefined' && $('live-panel')) {
     refreshStatus();
   });
   $('live-close').addEventListener('click', () => closePanel(true));
+  $('connect-perplexity').addEventListener('click', () => {
+    window.dispatchEvent(new Event('chat-hub:open-settings'));
+    $('perplexity-settings').scrollIntoView({block:'center'});
+  });
+  window.addEventListener('chat-hub:perplexity-connected', () => {
+    $('connect-perplexity').hidden = true;
+    $('live-status').textContent = 'Connected to Perplexity.';
+  });
   $('live-composer').addEventListener('submit', send);
   window.addEventListener('chat-hub:authenticated', start);
   start();

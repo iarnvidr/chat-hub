@@ -12,10 +12,14 @@ SLUG = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,199}")
 COMPOSER = '#ask-input:visible, textarea[placeholder*="Ask" i]:visible, [contenteditable="true"][role="textbox"]:visible'
 QUESTIONS = ('[data-testid="user-query"]', '[data-testid="query"]', '.group\\/query .select-text')
 ANSWERS = ('[data-testid="answer"]', '.prose')
-SIGNED_OUT = 'button:text-is("Sign in"), a:text-is("Sign in"), button:text-is("Log in"), a:text-is("Log in")'
+SIGNED_OUT = 'button:text-matches("^sign in$|^log in$", "i"):visible, a:text-matches("^sign in$|^log in$", "i"):visible'
+EMAIL = 'input[type="email"]:visible'
+CODE = ('input[autocomplete="one-time-code"]:visible, input[inputmode="numeric"]:visible, '
+        'input[name="code"]:visible, input[data-input-otp]:visible')
 ACCOUNT = ('[data-testid="user-menu"], [data-testid="account-menu"], '
            'button[aria-label*="account" i], button[aria-label*="profile" i], '
-           'button:has(img[alt*="avatar" i]), a[href="/settings/account"]')
+           'button:has(img[alt*="avatar" i]), a[href="/settings/account"], '
+           'button:has(img[src*="avatar"]), a[href="/library"]')
 STOP = 'button[aria-label*="stop" i]:visible, button[data-testid="stop-button"]:visible'
 
 
@@ -65,6 +69,59 @@ class PerplexityBrowser(HeadlessBrowser):
             await route.continue_()
         else:
             await route.abort("blockedbyclient")
+
+    async def session_state(self):
+        page = self.page
+        if not page or not page.url.startswith(HOME):
+            return "unavailable"
+        if await page.locator(CODE).count():
+            return "code"
+        if await page.locator(EMAIL).count() or await page.locator(SIGNED_OUT).count():
+            return "needs_sign_in"
+        if await page.locator(ACCOUNT).first.is_visible() and await page.locator(COMPOSER).count():
+            return "connected"
+        return "unavailable"
+
+    async def connect(self, action, value):
+        await self.start()
+        page = self.page
+        if action == "check" and await self.session_state() == "code":
+            return "code"
+        if action in ("check", "email"):
+            await page.goto(HOME, wait_until="domcontentloaded", timeout=25000)
+            for _ in range(20):
+                state = await self.session_state()
+                if state != "unavailable":
+                    break
+                await asyncio.sleep(.5)
+            if action == "check" or state != "needs_sign_in":
+                return state
+            if not await page.locator(EMAIL).count():
+                await page.locator(SIGNED_OUT).first.click(timeout=5000)
+            await page.locator(EMAIL).first.wait_for(timeout=5000)
+            if not page.url.startswith(HOME):
+                return "unavailable"
+            await page.locator(EMAIL).first.fill(value)
+            await page.get_by_role("button", name=re.compile("^continue with email$", re.I)).click(timeout=5000)
+        elif action == "code":
+            if await self.session_state() != "code":
+                return "needs_sign_in"
+            fields = page.locator(CODE)
+            if await fields.count() > 1:
+                await fields.first.press_sequentially(value, delay=80)
+            else:
+                await fields.first.fill(value)
+            submit = page.get_by_role("button", name=re.compile("^(verify|continue|submit|verify code)$", re.I))
+            if await submit.count() and await submit.first.is_enabled():
+                await submit.first.click(timeout=3000)
+        else:
+            raise ValueError("Invalid action")
+        for _ in range(20):
+            await asyncio.sleep(.5)
+            state = await self.session_state()
+            if state == "connected" or (action == "email" and state == "code"):
+                return state
+        return "retry_code" if state == "code" else "unavailable"
 
     async def capture(self, slug, text, update):
         await self.start()
@@ -132,9 +189,33 @@ class PerplexityJobs:
     def __init__(self, browser):
         self.browser = browser
         self.job = self.task = self.result = None
+        self.connecting = False
+        self.last_email = float("-inf")
+
+    async def connect(self, body):
+        if self.connecting or (self.task and not self.task.done()):
+            return "busy"
+        action, value = body.get("action"), body.get("value", "")
+        if not isinstance(value, str) or action not in ("email", "code", "check"):
+            return "invalid"
+        if action == "email":
+            if len(value) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
+                return "invalid"
+            if time.monotonic() - self.last_email < 60:
+                return "cooldown"
+            self.last_email = time.monotonic()
+        if action == "code" and not re.fullmatch("[0-9]{4,10}", value):
+            return "invalid"
+        self.connecting = True
+        try:
+            return await asyncio.wait_for(self.browser.connect(action, value), 50)
+        except Exception:
+            return "unavailable"
+        finally:
+            self.connecting = False
 
     def submit(self, job, slug, text):
-        if self.task and not self.task.done():
+        if self.connecting or (self.task and not self.task.done()):
             return False
         self.job, self.result = job, {"state": "waiting"}
         self.task = asyncio.create_task(self._run(job, slug, text))

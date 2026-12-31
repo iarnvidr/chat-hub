@@ -40,6 +40,9 @@ class Fake:
     def status(self):
         return {"state": "idle"}
 
+    async def connect(self, action, value):
+        return {"email": "code", "code": "connected", "check": "needs_sign_in"}[action]
+
     async def close(self):
         pass
 
@@ -68,6 +71,19 @@ class Sidecar(unittest.IsolatedAsyncioTestCase):
         writer.close()
         await writer.wait_closed()
         return int(head.split()[1]), json.loads(data)
+
+    async def test_private_session_is_bounded_and_never_echoes_credentials(self):
+        endpoint = "/perplexity/session"
+        request = {"action": "email", "value": "owner@example.test"}
+        self.assertEqual((await self.call(request, secret="wrong", path=endpoint))[0], 401)
+        self.assertEqual(await self.call({"action": "check"}, path=endpoint),
+                         (200, {"state": "needs_sign_in"}))
+        self.assertEqual(await self.call(request, path=endpoint), (200, {"state": "code"}))
+        self.assertEqual(await self.call(request, path=endpoint), (200, {"state": "cooldown"}))
+        self.assertEqual(await self.call({"action": "code", "value": "https://example.test"}, path=endpoint),
+                         (200, {"state": "invalid"}))
+        self.assertEqual(await self.call({"action": "code", "value": "123456"}, path=endpoint),
+                         (200, {"state": "connected"}))
 
     async def test_authenticated_isolated_capture(self):
         body = {"slug": "thread", "text": "synthetic prompt"}

@@ -82,6 +82,7 @@
           <section id="live-panel" class="live-panel" hidden aria-label="Send a message">
             <article id="live-output" class="message archive-message" data-speaker="assistant" hidden><div class="role archive-message__meta">ASSISTANT</div><div id="live-output-body" class="markdown archive-message__body"></div></article>
             <p id="live-status" role="status" aria-live="polite"></p>
+            <button type="button" id="connect-perplexity" hidden>Connect Perplexity</button>
             <form id="live-composer">
               <label for="live-text" id="live-target">New chat</label>
               <select id="live-provider" aria-label="Provider and action" hidden>
@@ -99,6 +100,17 @@
       <main id="settings-page" tabindex="-1" hidden aria-labelledby="settings-title">
         <header class="settings-header"><button id="settings-back" type="button">← Back to chat</button><h1 id="settings-title">Settings</h1></header>
         <div class="settings-body">
+          <section class="settings-section" id="perplexity-settings" data-capability="perplexity" hidden>
+            <h2>Perplexity</h2>
+            <p id="perplexity-status" role="status">Check the server browser before starting a conversation.</p>
+            <button type="button" id="perplexity-check">Check connection</button>
+            <form id="perplexity-connect" hidden autocomplete="off">
+              <p>Chat Hub enters your email and one-time code on Perplexity’s website in your private server browser. The browser stays signed in.</p>
+              <label id="perplexity-label" for="perplexity-input">Perplexity email</label>
+              <input id="perplexity-input" type="email" autocomplete="off" maxlength="254" required>
+              <button type="submit" class="primary">Send email code</button>
+            </form>
+          </section>
           <section class="settings-section" data-server-only hidden aria-labelledby="web-app-title">
             <h2 id="web-app-title">Chat Hub on this device</h2>
             <p id="web-app-mode"></p>
@@ -120,6 +132,7 @@
   <script type="module" src="./disclosure-menus.js"></script>
   <script type="module" src="./app.js"></script>
   <script type="module" src="./web-install.js"></script>
+  <script type="module" src="./perplexity-session.js"></script>
   <script type="module" src="./auth.js"></script>
   <script type="module" src="./restore.js"></script>
   <script type="module" src="./capture-status.js"></script>

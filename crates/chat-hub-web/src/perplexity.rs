@@ -60,6 +60,43 @@ impl Request {
     }
 }
 
+/// Only the authenticated owner can operate the browser's email sign-in.
+/// Never return provider HTML, storage, submitted data or upstream exceptions.
+pub async fn session(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, StatusCode> {
+    check_bridge_access(&state, &headers)?;
+    let live = state
+        .live
+        .filter(|l| l.perplexity.is_some())
+        .ok_or(StatusCode::NOT_FOUND)?;
+    if body.len() > 1024 {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    let payload: Value = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    if !matches!(payload["action"].as_str(), Some("check" | "email" | "code")) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let (200, reply) = live
+        .request("POST", "/perplexity/session", &body)
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    else {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let result: Value = serde_json::from_slice(&reply).map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let name = match result["state"].as_str() {
+        Some(
+            s @ ("connected" | "needs_sign_in" | "code" | "retry_code" | "cooldown" | "invalid"
+            | "busy"),
+        ) => s,
+        _ => "unavailable",
+    };
+    Ok(Json(json!({"state":name})))
+}
+
 pub async fn submit(
     State(state): State<WebState>,
     headers: HeaderMap,

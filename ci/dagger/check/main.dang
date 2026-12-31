@@ -221,6 +221,12 @@ type ChatHubCi {
     }
     container(platform: "linux/amd64")
       .from("python:3.14.0-slim-bookworm@sha256:d13fa0424035d290decef3d575cea23d1b7d5952cdf429df8f5542c71e961576")
+      # Use the same signed digest for both processes. Only the isolated
+      # browser container runs Chromium. It has no mount of the library.
+      .withFile("/tmp/browser-requirements.txt", ws.file("/server-browser/requirements.txt"))
+      .withExec(["sh", "-ec", "apt-get update && apt-get install -y --no-install-recommends chromium ca-certificates libnss3-tools fonts-liberation && rm -rf /var/lib/apt/lists/* && pip install --no-cache-dir -r /tmp/browser-requirements.txt && python3 -c 'from patchright.async_api import async_playwright'"])
+      .withDirectory("/app/browser", ws.directory("/server-browser", include: ["*.py"]))
+      .withEnvVariable("CHAT_HUB_CHROMIUM", "/usr/bin/chromium")
       .withFile("/usr/local/bin/chat-hub-web", binary, permissions: 493)
       .withDirectory("/app/desktop-ui", ws.directory("/desktop-ui"))
       .withExec(["sh", "-ec", "apt-get update && apt-get install -y --no-install-recommends passwd && rm -rf /var/lib/apt/lists/* && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin chat-hub && chmod -R a+rX /app/desktop-ui"])

@@ -4,6 +4,10 @@ body:has(#live-panel:not([hidden])) #library-reader { scroll-padding-bottom: 1re
 #live-composer textarea { resize: vertical; }
 #live-composer .actions { justify-content: flex-end; }
 #live-status { max-width: 46rem; margin-inline: auto; }
+#perplexity-connect { display: grid; gap: .75rem; }
+#perplexity-connect input { min-width: 0; width: 100%; font-size: 16px; }
+#perplexity-settings :is(input,button) { min-height: 44px; }
+#perplexity-settings button { margin: .25rem 0; }
 @media (display-mode: standalone), (max-width: 650px) {
   .workspace {
     padding: env(safe-area-inset-top) env(safe-area-inset-right)

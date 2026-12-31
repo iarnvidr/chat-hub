@@ -99,6 +99,17 @@ async def status_server(collector: Collector, host: str, port: int,
     async def perplexity_request(reader, reply, headers, method, job):
         if not authorized(headers.get("authorization", ""), secret):
             return reply("401 Unauthorized", {})
+        if job == "session" and method == "POST":
+            try:
+                size = int(headers.get("content-length", "0"))
+                if not 0 < size <= 1024:
+                    raise ValueError()
+                body = json.loads(await asyncio.wait_for(reader.readexactly(size), 5))
+                if not isinstance(body, dict):
+                    raise ValueError()
+            except (ValueError, TypeError):
+                return reply("400 Bad Request", {})
+            return reply("200 OK", {"state": await perplexity.connect(body)})
         if len(job) != 64 or any(c not in "0123456789abcdef" for c in job):
             return reply("400 Bad Request", {})
         if method == "GET":
@@ -162,14 +173,21 @@ async def main() -> int:
     perplexity = None
     if os.environ.get("CHAT_HUB_PERPLEXITY") == "1":
         perplexity = PerplexityJobs(PerplexityBrowser(browser.root / "perplexity", proxy_port))
-    server = await status_server(collector, status_host, status_port, prompts,
+    only = os.environ.get("CHAT_HUB_PERPLEXITY_ONLY") == "1"
+    if only and not perplexity:
+        raise ValueError("Perplexity browser is not configured")
+    server = await status_server(collector, status_host, status_port, None if only else prompts,
                                  load_secret(os.environ.get("CHAT_HUB_BROWSER_SECRET_FILE")), perplexity)
     stop = asyncio.Event()
     for name in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(name, stop.set)
     try:
-        await browser.start()
-        collector.start()
+        if only:
+            await perplexity.browser.start()
+            collector.state = "idle"
+        else:
+            await browser.start()
+            collector.start()
         await stop.wait()
     finally:
         await collector.stop()
