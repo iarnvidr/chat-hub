@@ -26,6 +26,14 @@ async def check_perplexity(root: Path) -> None:
         if not url.startswith(HOME):
             return await route.abort()
         body = '<button aria-label="Account">User</button><textarea id="ask-input"></textarea>'
+        if url == HOME and check_login:
+            return await route.fulfill(content_type="text/html", body="""<button id="login"
+                onclick="document.querySelector('form').hidden=false">Sign In</button>
+                <form hidden onsubmit="return false"><input type="email">
+                <button onclick="document.querySelector('#code').hidden=false">Continue with email</button>
+                <input id="code" autocomplete="one-time-code" hidden
+                  oninput="document.body.innerHTML='<button data-testid=user-menu>Owner</button><textarea id=ask-input></textarea>'">
+                </form>""")
         if "/search/" in url:
             body += ('<div data-testid="user-query">First</div>'
                      '<div data-testid="answer"><div class="prose">Initial</div></div>')
@@ -50,6 +58,11 @@ async def check_perplexity(root: Path) -> None:
     try:
         await browser.start()
         await browser.page.route("**/*", fixture)
+        check_login = True
+        assert await browser.connect("check", "") == "needs_sign_in"
+        assert await browser.connect("email", "owner@example.test") == "code"
+        assert await browser.connect("code", "123456") == "connected"
+        check_login = False
         updates = []
         for slug, text, count in [(None, "First", 1), ("synthetic-thread", "Second", 2),
                                   ("synthetic-thread", None, 1)]:

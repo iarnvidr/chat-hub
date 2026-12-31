@@ -159,11 +159,12 @@ async def status_server(collector: Collector, host: str, port: int,
 
 
 async def main() -> int:
-    ca_cert = Path(os.environ["CHAT_HUB_CA_DIR"]) / "ca.pem"
+    only = os.environ.get("CHAT_HUB_PERPLEXITY_ONLY") == "1"
+    ca_cert = None if only else Path(os.environ["CHAT_HUB_CA_DIR"]) / "ca.pem"
     _, proxy_port = loopback_addr(os.environ.get("CHAT_HUB_PROXY_ADDR", "127.0.0.1:8788"))
     status_host, status_port = loopback_addr(os.environ.get("CHAT_HUB_BROWSER_STATUS_ADDR", "127.0.0.1:8790"))
     for _ in range(60):  # chat-hub-web creates the CA on first capture start
-        if ca_cert.is_file():
+        if ca_cert is None or ca_cert.is_file():
             break
         await asyncio.sleep(1)
     browser = HeadlessBrowser(Path(os.environ.get("CHAT_HUB_BROWSER_ROOT", "/var/lib/chat-hub-browser")),
@@ -173,11 +174,13 @@ async def main() -> int:
     perplexity = None
     if os.environ.get("CHAT_HUB_PERPLEXITY") == "1":
         perplexity = PerplexityJobs(PerplexityBrowser(browser.root / "perplexity", proxy_port))
-    only = os.environ.get("CHAT_HUB_PERPLEXITY_ONLY") == "1"
     if only and not perplexity:
         raise ValueError("Perplexity browser is not configured")
+    secret = load_secret(os.environ.get("CHAT_HUB_BROWSER_SECRET_FILE"))
+    if only and not secret:
+        raise ValueError("Missing browser control secret")
     server = await status_server(collector, status_host, status_port, None if only else prompts,
-                                 load_secret(os.environ.get("CHAT_HUB_BROWSER_SECRET_FILE")), perplexity)
+                                 secret, perplexity)
     stop = asyncio.Event()
     for name in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(name, stop.set)
