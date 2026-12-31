@@ -6,6 +6,19 @@ export function selectedPath(conversation, selectedId) {
 export function branchChoices(c){const parents=new Set(c.nodes.map(n=>n.parent_id).filter(x=>x!==null));return (c.branches||[]).map(b=>typeof b==='string'?b:b.leaf_node_id).map(id=>c.nodes.find(n=>n.id===id)).filter(Boolean);}
 export function orderedMessages(detail,leafNodeId=detail.selection?.selected_node_id){const nodes=new Map(detail.nodes.map(n=>[n.id,n])),messages=new Map(detail.messages.map(m=>[m.id,m]));const ids=leafNodeId===detail.selection?.selected_node_id?detail.thread_node_ids:selectedPath(detail,leafNodeId).map(n=>n.id);const seen=new Set();return ids.map(id=>{if(seen.has(id))throw Error('Conversation graph contains a cycle.');seen.add(id);const n=nodes.get(id);if(!n)throw Error('Conversation graph has a missing node.');if(n.message_id==null)return null;const m=messages.get(n.message_id);if(!m)throw Error('Conversation graph has a missing message.');return m;}).filter(Boolean);}
 export function messageText(m){if(typeof m.content==='string'&&m.content.length)return m.content;const parts=Array.isArray(m.parts)?m.parts:[];return parts.filter(p=>p?.kind==='text'&&typeof p.text==='string').map(p=>p.text).join('');}
+// Only Perplexity prefixes user replies with this wrapper. Keep the saved
+// payload and code samples untouched, and pass plain Markdown to the renderer.
+export function readerMarkdown(message, provider) {
+  const text = messageText(message);
+  if (provider !== 'perplexity' || message.role !== 'user') return text;
+  const match = /^\s*<q>([\s\S]*?)<\/q>/.exec(text);
+  if (!match || !match[1].trim()) return text;
+  const lines = match[1].trim().split(/\r?\n/);
+  const quoted = lines.every(line => !line.trim() || /^\s*>/.test(line));
+  const quote = lines.map(line => '> ' + (quoted ? line.replace(/^\s*> ?/, '') : line)).join('\n');
+  return quote + '\n\n' + text.slice(match[0].length).trimStart();
+}
+
 export function hasUnsupportedContent(m){return Array.isArray(m.parts)&&m.parts.some(p=>p?.kind==='unknown');}
 export function speakerPresentation(m){const role=typeof m?.role==='string'?m.role.trim():'';const key=role.toLowerCase();if(key==='user')return{key:'user',label:'YOU'};if(key==='assistant')return{key:'assistant',label:'ASSISTANT'};if(key==='archive')return{key:'archive',label:'SAVED TRANSCRIPT'};if(key==='system'||key==='developer'||key==='tool')return{key,label:key.toUpperCase()};return{key:'unknown',label:role||'Message'};}
 export function decorateArchiveTranscript(container,doc=globalThis.document){if(!container||typeof doc?.createElement!=='function')return 0;const nodes=Array.from(container.childNodes||container.children||[]);const roleFor=node=>{if(node?.nodeType!==1||String(node.tagName).toUpperCase()!=='H2'||node.children?.length)return null;const text=(node.textContent||'').trim().toLowerCase();if(text==='you')return'user';if(text==='chatgpt')return'assistant';return null;};let content=null,count=0;const output=[];for(const node of nodes){const speaker=roleFor(node);if(speaker){const turn=doc.createElement('section');turn.className='archive-turn';turn.dataset.speaker=speaker;const label=doc.createElement('div');label.className='archive-turn__role';label.append(node);content=doc.createElement('div');content.className='archive-turn__content';turn.append(label,content);output.push(turn);count++;}else if(content){content.append(node);}else output.push(node);}if(count)container.replaceChildren(...output);return count;}
@@ -138,7 +151,7 @@ export function renderMarkdown(markdownSource, root, doc=document) {
     return cells;
   }
 
-  function tableAt(index) {
+  function tableAt(lines, index) {
     if (index + 1 >= lines.length || !lines[index].includes('|')) return null;
     const header = splitTableRow(lines[index]), delimiters = splitTableRow(lines[index + 1]);
     if (!header.length || delimiters.length !== header.length ||
@@ -156,7 +169,7 @@ export function renderMarkdown(markdownSource, root, doc=document) {
   const isQuote = line => /^ {0,3}>/.test(line);
   const isHeading = line => /^ {0,3}#{1,6}(?:\s|$)/.test(line);
   const startsBlock = (source, index) => isFence(source[index]) || isHeading(source[index]) || isRule(source[index]) ||
-    isQuote(source[index]) || !!listMarker(source[index]) || !!tableAt(index);
+    isQuote(source[index]) || !!listMarker(source[index]) || !!tableAt(source, index);
 
   function renderList(sourceLines, start, parent, first) {
     const indent = first[1].length, ordered = /^\d/.test(first[2]);
@@ -225,9 +238,10 @@ export function renderMarkdown(markdownSource, root, doc=document) {
         const quote = doc.createElement('blockquote'); renderBlocks(quoted, quote); parent.append(quote); continue;
       }
 
-      const parsedTable = tableAt(i);
+      const parsedTable = tableAt(sourceLines, i);
       if (parsedTable) {
         const table = doc.createElement('table'); table.className = 'markdown-table';
+        table.tabIndex = 0;
         const head = doc.createElement('thead'), headRow = doc.createElement('tr');
         parsedTable.header.forEach((value, column) => {
           const cell = doc.createElement('th'); cell.scope = 'col';

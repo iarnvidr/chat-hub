@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
-const fixture=name=>JSON.parse(fs.readFileSync(path.resolve(__dirname,'fixtures/api-v1/'+name),'utf8'));const source=fs.readFileSync(require.resolve('../desktop-ui/render.js'),'utf8').replaceAll('export function','function')+'\nglobalThis.api={selectedPath,branchChoices,orderedMessages,messageText,hasUnsupportedContent,speakerPresentation,decorateArchiveTranscript,renderMarkdown};';const ctx=vm.createContext({URL,Map,Set,String,navigator:{clipboard:{writeText:async()=>{}}}});vm.runInContext(source,ctx);const {selectedPath,branchChoices,orderedMessages,messageText,hasUnsupportedContent,speakerPresentation,decorateArchiveTranscript,renderMarkdown}=ctx.api;
+const fixture=name=>JSON.parse(fs.readFileSync(path.resolve(__dirname,'fixtures/api-v1/'+name),'utf8'));const source=fs.readFileSync(require.resolve('../desktop-ui/render.js'),'utf8').replaceAll('export function','function')+'\nglobalThis.api={readerMarkdown,selectedPath,branchChoices,orderedMessages,messageText,hasUnsupportedContent,speakerPresentation,decorateArchiveTranscript,renderMarkdown};';const ctx=vm.createContext({URL,Map,Set,String,navigator:{clipboard:{writeText:async()=>{}}}});vm.runInContext(source,ctx);const {readerMarkdown,selectedPath,branchChoices,orderedMessages,messageText,hasUnsupportedContent,speakerPresentation,decorateArchiveTranscript,renderMarkdown}=ctx.api;
 
 class TestNode {
  constructor(tagName='#text',text=''){this.tagName=tagName;this.nodeType=tagName==='#text'?3:1;this._text=text;this.children=[];this.dataset={};this.style={};this.attributes={};}
@@ -12,6 +12,27 @@ class TestNode {
 const testDocument={createElement:name=>new TestNode(name),createTextNode:value=>new TestNode('#text',String(value))};
 const walk=(node,predicate)=>[...(predicate(node)?[node]:[]),...node.children.flatMap(child=>walk(child,predicate))];
 function markdown(sourceText){const root=new TestNode('div');renderMarkdown(sourceText,root,testDocument);return root;}
+test('Perplexity reply wrappers become one safe quote without changing the saved message',()=>{
+ for(const quote of ['First\nSecond','\n> First\n> Second\n']){
+  const content='<q>'+quote+'</q> Follow up',msg={role:'user',content};
+  const display=readerMarkdown(msg,'perplexity');
+  assert.equal(display,'> First\n> Second\n\nFollow up');
+  const root=markdown(display);
+  assert.equal(walk(root,n=>n.tagName==='blockquote').length,1);
+  assert.equal(root.children.at(-1).textContent,'Follow up');
+  assert.equal(messageText(msg),content);
+  assert.equal(readerMarkdown(msg,'chatgpt'),content);
+  assert.equal(readerMarkdown({...msg,role:'assistant'},'perplexity'),content);
+ }
+ for(const content of ['Example <q>sample</q>', '<q>unfinished', '<q> </q>', '    code: <q>literal</q>']){
+  assert.equal(readerMarkdown({role:'user',content},'perplexity'),content);
+ }
+});
+test('quoted tables are parsed from the quoted lines only',()=>{
+ const root=markdown(readerMarkdown({role:'user',content:'<q>| A | B |\n| --- | --- |\n| x | y |</q> Next'},'perplexity'));
+ assert.equal(walk(root.children[0],n=>n.tagName==='td').length,2);
+ assert.equal(root.children.at(-1).textContent,'Next');
+});
 test('ordered split messages preserve IDs and null-message ancestry',()=>{const d={selection:{selected_node_id:'b'},nodes:[{id:'r',parent_id:null,message_id:'m1'},{id:'gap',parent_id:'r',message_id:null},{id:'b',parent_id:'gap',message_id:'m2'},{id:'sib',parent_id:'gap',message_id:'m3'}],messages:[{id:'m1',node_id:'r',content:'root'},{id:'m2',node_id:'b',content:'branch'},{id:'m3',node_id:'sib',content:'sibling'}],thread_node_ids:['r','gap','b']};assert.deepEqual(Array.from(orderedMessages(d),m=>m.content),['root','branch']);assert.deepEqual(Array.from(orderedMessages(d,'sib'),m=>m.content),['root','sibling']);});
 test('missing IDs and graph cycles fail',()=>{assert.throws(()=>selectedPath({nodes:[{id:'a',parent_id:'gone',message_id:null}]},'a'),/missing parent/);assert.throws(()=>orderedMessages({selection:{selected_node_id:'a'},nodes:[{id:'a',parent_id:null,message_id:'bad'}],messages:[],thread_node_ids:['a']}),/missing message/);assert.throws(()=>selectedPath({nodes:[{id:'a',parent_id:'b'},{id:'b',parent_id:'a'}]},'a'),/cycle/);});
 test('parts only expose text, unknown content neutral and raw ignored',()=>{const sentinel='RAW_SECRET_SENTINEL';assert.equal(messageText({content:'Visible',parts:[{kind:'unknown',raw:sentinel}]}),'Visible');assert.equal(messageText({content:'',parts:[{kind:'text',text:'Hello',raw:sentinel}]}),'Hello');assert.equal(messageText({content:'',parts:[{kind:'unknown',raw:sentinel}]}),'');assert.equal(hasUnsupportedContent({content:'Visible',parts:[{kind:'unknown',raw:sentinel}]}),true);assert.doesNotMatch(messageText({content:'',parts:[{kind:'unknown',raw:sentinel}]}),new RegExp(sentinel));});
