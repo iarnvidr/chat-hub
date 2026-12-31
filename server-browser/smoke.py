@@ -28,7 +28,7 @@ async def check_perplexity(root: Path) -> None:
         body = '<button aria-label="Account">User</button><textarea id="ask-input"></textarea>'
         if url == HOME and check_login:
             return await route.fulfill(content_type="text/html", body="""<button id="login"
-                onclick="document.querySelector('form').hidden=false">Sign In</button>
+                onclick="document.querySelector('form').hidden=false"><span>Sign In</span></button>
                 <form hidden onsubmit="return false"><input type="email">
                 <button onclick="document.querySelector('#code').hidden=false">Continue with email</button>
                 <input id="code" autocomplete="one-time-code" hidden

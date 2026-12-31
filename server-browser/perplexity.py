@@ -12,7 +12,7 @@ SLUG = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,199}")
 COMPOSER = '#ask-input:visible, textarea[placeholder*="Ask" i]:visible, [contenteditable="true"][role="textbox"]:visible'
 QUESTIONS = ('[data-testid="user-query"]', '[data-testid="query"]', '.group\\/query .select-text')
 ANSWERS = ('[data-testid="answer"]', '.prose')
-SIGNED_OUT = 'button:text-matches("^sign in$|^log in$", "i"):visible, a:text-matches("^sign in$|^log in$", "i"):visible'
+SIGN_IN_NAME = re.compile(r"^(sign in|log in)$", re.I)
 EMAIL = 'input[type="email"]:visible'
 CODE = ('input[autocomplete="one-time-code"]:visible, input[inputmode="numeric"]:visible, '
         'input[name="code"]:visible, input[data-input-otp]:visible')
@@ -54,6 +54,13 @@ def allowed(url, kind, navigation):
     return host in {"perplexity.ai", "challenges.cloudflare.com"} or host.endswith(".perplexity.ai")
 
 
+def sign_in_control(page):
+    # The visible text lives in a nested span on the web home page.
+    # Use the accessible name of the clickable control.
+    button = page.get_by_role("button", name=SIGN_IN_NAME)
+    return button.or_(page.get_by_role("link", name=SIGN_IN_NAME)).first
+
+
 async def rendered(page, selectors):
     # Avoid counting both a turn container and the .prose element inside it.
     for selector in selectors:
@@ -76,7 +83,7 @@ class PerplexityBrowser(HeadlessBrowser):
             return "unavailable"
         if await page.locator(CODE).count():
             return "code"
-        if await page.locator(EMAIL).count() or await page.locator(SIGNED_OUT).count():
+        if await page.locator(EMAIL).count() or await sign_in_control(page).is_visible():
             return "needs_sign_in"
         if await page.locator(ACCOUNT).first.is_visible() and await page.locator(COMPOSER).count():
             return "connected"
@@ -97,7 +104,7 @@ class PerplexityBrowser(HeadlessBrowser):
             if action == "check" or state != "needs_sign_in":
                 return state
             if not await page.locator(EMAIL).count():
-                await page.locator(SIGNED_OUT).first.click(timeout=5000)
+                await sign_in_control(page).click(timeout=5000)
             await page.locator(EMAIL).first.wait_for(timeout=5000)
             if not page.url.startswith(HOME):
                 return "unavailable"
@@ -127,7 +134,7 @@ class PerplexityBrowser(HeadlessBrowser):
         await self.start()
         page = self.page
         await page.goto(target(slug), wait_until="domcontentloaded", timeout=45000)
-        if not page.url.startswith(HOME) or await page.locator(SIGNED_OUT).first.is_visible():
+        if not page.url.startswith(HOME) or await sign_in_control(page).is_visible():
             return {"state": "needs_sign_in"}
         editor = page.locator(COMPOSER).last
         await editor.wait_for(state="visible", timeout=15000)
@@ -137,7 +144,7 @@ class PerplexityBrowser(HeadlessBrowser):
             await page.locator(ACCOUNT).first.wait_for(state="visible", timeout=8000)
         except Exception:
             return {"state": "needs_sign_in"}
-        if await page.locator(SIGNED_OUT).first.is_visible():
+        if await sign_in_control(page).is_visible():
             return {"state": "needs_sign_in"}
         if not page.url.startswith(HOME) or (slug and thread(page.url) != slug):
             raise ValueError("Unexpected destination")
@@ -157,7 +164,7 @@ class PerplexityBrowser(HeadlessBrowser):
             await asyncio.sleep(.5)
             if not page.url.startswith(HOME):
                 raise ValueError("Unexpected destination")
-            if await page.locator(SIGNED_OUT).first.is_visible():
+            if await sign_in_control(page).is_visible():
                 return {"state": "needs_sign_in"}
             replies = await rendered(page, ANSWERS)
             if not replies or not replies[-1] or (text is not None and len(replies) <= len(before)):
