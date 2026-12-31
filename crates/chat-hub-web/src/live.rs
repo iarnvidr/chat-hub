@@ -29,6 +29,7 @@ const KEEPALIVE: Duration = Duration::from_secs(15);
 const DEFAULT_BROWSER_URL: &str = "http://127.0.0.1:8790";
 
 pub struct Live {
+    pub perplexity: Option<crate::perplexity::Capture>,
     events: LiveEvents,
     addr: SocketAddr,
     secret: String,
@@ -44,6 +45,7 @@ impl Live {
             );
         }
         Ok(Self {
+            perplexity: None,
             events,
             addr,
             secret: secret.to_owned(),
@@ -60,7 +62,12 @@ impl Live {
         Ok(Some(Self::new(events, parse_browser_url(&url)?, &secret)?))
     }
 
-    async fn request(&self, method: &str, path: &str, body: &[u8]) -> Result<(u16, Vec<u8>), ()> {
+    pub(crate) async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: &[u8],
+    ) -> Result<(u16, Vec<u8>), ()> {
         tokio::time::timeout(SIDECAR_TIMEOUT, self.exchange(method, path, body))
             .await
             .map_err(|_| ())?
@@ -80,7 +87,11 @@ impl Live {
         stream.write_all(body).await.map_err(|_| ())?;
         let mut response = Vec::new();
         stream
-            .take(MAX_SIDECAR_RESPONSE)
+            .take(if path.starts_with("/perplexity/") {
+                4 * 1024 * 1024
+            } else {
+                MAX_SIDECAR_RESPONSE
+            })
             .read_to_end(&mut response)
             .await
             .map_err(|_| ())?;

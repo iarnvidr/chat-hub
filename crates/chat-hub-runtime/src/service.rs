@@ -177,7 +177,21 @@ mod api_readiness_tests {
     }
 }
 
+/// Send a normalized browser observation through the existing journalled writer.
+/// Acknowledgement includes the local id only after the transaction commits.
+#[derive(Clone)]
+pub struct ObservationWriter(mpsc::Sender<(chat_hub_model::Observation, oneshot::Sender<String>)>);
+
+impl ObservationWriter {
+    pub async fn save(&self, observation: chat_hub_model::Observation) -> Option<String> {
+        let (ack, result) = oneshot::channel();
+        self.0.try_send((observation, ack)).ok()?;
+        result.await.ok()
+    }
+}
+
 pub struct ServiceHandle {
+    pub observations: ObservationWriter,
     #[cfg(test)]
     live_sink: crate::live_capture::LiveSink,
     capture: crate::live_capture::CaptureStatus,
@@ -481,6 +495,8 @@ async fn start_internal(
         abort_registry: abort_registry.clone(),
     };
     let db = config.database_path.clone();
+    let (observations, mut incoming) = mpsc::channel(1);
+    let observations = ObservationWriter(observations);
     let writer = Builder::new()
         .name("capture-ingestion".into())
         .spawn(move || {
@@ -500,6 +516,7 @@ async fn start_internal(
                     let _ = writer_ready_tx.send(Ok(interrupt));
                     loop {
                         if wf.load(Ordering::Acquire) {
+                            incoming.close();
                             writer_operations
                                 .lock()
                                 .unwrap_or_else(|p| p.into_inner())
@@ -528,6 +545,20 @@ async fn start_internal(
                             while rx.try_recv().is_ok() {}
                             writer_abandoned.fetch_add(queued, Ordering::AcqRel);
                             break;
+                        }
+                        if let Ok((observation, ack)) = incoming.try_recv() {
+                            use chat_hub_model::{IngestOutcome, ObservationSink};
+                            if capture_enabled {
+                                if let Ok(
+                                    IngestOutcome::Imported { conversation_id }
+                                    | IngestOutcome::Updated { conversation_id }
+                                    | IngestOutcome::Unchanged { conversation_id },
+                                ) = store.store_observation(&observation)
+                                {
+                                    let _ = ack.send(conversation_id);
+                                }
+                            }
+                            continue;
                         }
                         // Holding the receiver lock through accepted accounting makes dequeue
                         // and deadline abandonment mutually exclusive, with no accounting gap.
@@ -702,6 +733,7 @@ async fn start_internal(
     }
     Ok((
         ServiceHandle {
+            observations,
             #[cfg(test)]
             live_sink: test_live_sink,
             capture,
@@ -1166,6 +1198,7 @@ mod writer_panic_tests {
         let store = Store::in_memory().unwrap();
         let interrupt = Arc::new(store.interrupt_handle());
         let handle = ServiceHandle {
+            observations: ObservationWriter(mpsc::channel(1).0),
             live_sink: crate::live_capture::channel(false).0,
             capture: crate::live_capture::CaptureStatus::new(false),
             live_receiver: Arc::new(Mutex::new(crate::live_capture::channel(false).1)),

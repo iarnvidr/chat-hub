@@ -2495,7 +2495,7 @@ fn keyword_relationship(focus: &IndexedChat, candidate: &KeywordCandidate) -> Ca
 
 fn source_filter(source: &str) -> Result<&'static str> {
     match source {
-        "chatgpt" => Ok("c.provider IN ('chatgpt','paseo-chatgpt')"),
+        "chatgpt" => Ok("c.provider IN ('chatgpt','paseo-chatgpt','perplexity')"),
         "codex" => Ok("c.provider LIKE 'codex%' OR c.provider LIKE 'paseo-codex%'"),
         "all" => Ok("1=1"),
         _ => Err(Error::Configuration("invalid catalog source".into())),

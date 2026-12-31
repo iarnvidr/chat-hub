@@ -82,6 +82,41 @@ The operator deploys these; this repository does not.
 | `CHAT_HUB_BROWSER_SECRET_FILE` | both | file with the shared bearer secret (16+ printable characters). Web: setting it enables live. Browser: unset disables `POST /prompt` |
 | `CHAT_HUB_BROWSER_URL` | web | sidecar URL, `http://<loopback IP>:<port>`, default `http://127.0.0.1:8790` |
 | `CHAT_HUB_SWEEP_INTERVAL_SECONDS` | browser | base sweep interval (jittered +/-20%), default 1800 |
+| `CHAT_HUB_PERPLEXITY` | both | `1` enables the optional Perplexity web profile and composer. Default off. |
+
+### Perplexity web account (experimental)
+
+Use the same owner-only deployment, web capture mode, loopback proxy and
+shared browser secret described above. Enable the Perplexity flag on both
+processes. The server requires a writable private library. Keep library-only
+previews in their existing mode. No Sonar key is used.
+
+The browser starts a separate persistent profile under
+`$CHAT_HUB_BROWSER_ROOT/perplexity/profile` on first use. As with ChatGPT,
+the operator must provision a signed-in Chromium profile on the server
+before use. Keep the profile private to the browser user. The PWA has no
+sign-in, cookie upload or remote browser surface. An unrecognized account
+control or a signed-out page prevents submission. The proxy tunnels TLS
+for Perplexity. This adapter reads the rendered questions and answers.
+
+* Choose **New chat → Perplexity** to ask a question. Open a saved Perplexity
+  conversation and choose **Continue chat** to reply in that thread.
+* Choose **New chat → Perplexity · Save an existing thread** and paste a
+  `https://www.perplexity.ai/search/…` link to capture without posting.
+  The browser constructs its own destination using only the thread slug.
+* The PWA polls the authenticated job for rendered answer updates. The web
+  process finishes the job independently if the tab closes. Completed turns
+  go through the capture writer and appear in the Chat list and search.
+  The status endpoint contains no prompts. If capture fails, check the
+  provider thread before resending. Save its link to retry capture only.
+
+This captures the visible text of one thread at a time. It does not sweep
+the Perplexity account, archive attachments or preserve citation metadata.
+Selectors and the end-of-reply heuristic require acceptance against a real
+signed-in session. A provider UI change may prevent capture or truncate a
+reply. Synthetic tests do not establish live provider compatibility.
+
+### Capture health
 
 With capture on, `/api/capabilities` reports `capture: true` (writes, provider view and
 capture controls stay false) and `/healthz` reports `"capture":"enabled"`. Capture works

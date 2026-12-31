@@ -110,10 +110,15 @@ Rust changes require restarting the dev command.
 ## Install the PWA
 
 For an HTTPS deployment, set `CHAT_HUB_WEB_MODE=stable` and
-`CHAT_HUB_WEB_SERVICE_WORKER=1`. After signing in, use the browser's install
-menu, or Safari's Share → Add to Home Screen on iPhone. The service worker uses
-the network first for shell assets. Library reads require a server connection
-and are never cached by the service worker.
+`CHAT_HUB_WEB_SERVICE_WORKER=1`. Open Settings after signing in. Install Chat Hub
+appears when the browser offers installation. Alternatively use the browser's
+install menu, or Safari's Share → Add to Home Screen on iPhone. The manifest
+request includes credentials for an owner-only deployment.
+
+The worker supplies a generic retry page when disconnected. It does not cache
+signed-in HTML, SSO redirects, assets, prompts or library data. Reading chats
+requires a server connection. Development mode unregisters only Chat Hub's worker.
+The [optional browser service](headless-capture.md) enables live conversations.
 
 ## Dagger and image publication
 

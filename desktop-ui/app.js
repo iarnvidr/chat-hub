@@ -18,7 +18,7 @@ const adapter=fixture?fixtureAdapter():{
 };
 $('fixture-banner').hidden=!fixture;let selected=null,conversation=null,items=[],timer,queryToken=0,readerToken=0,cursor=null,revision=null,queryValue='',cursorRetry=false,lastConversationButton=null,liveDraftSequence=0;const errText=e=>String(e?.code||e?.message||e);const safeError=code=>({invalid_request:'The request was invalid.',invalid_cursor:'The page cursor is invalid.',stale_cursor:'The library changed; restart the search.',library_changed:'The library changed; restart the search.',unauthorized:'Sign in to the Chat Hub server.',not_found:'The requested conversation was not found.',service_unavailable:'The Chat Hub server is unavailable.',busy:'The Chat Hub server is busy.',response_too_large:'This conversation is too large to display (8 MiB response limit). No content has been truncated.'}[code]||'The Chat Hub server returned an error.');function showError(s){$('list-state').textContent=s;}
 function providerLabel(provider) {
-  return {'chatgpt':'ChatGPT', 'paseo-chatgpt':'ChatGPT · imported', 'paseo-codex_local':'Codex local · imported', 'paseo-codex_cloud':'Codex cloud · imported'}[provider] || provider || 'Unknown provider';
+  return {'perplexity':'Perplexity', 'chatgpt':'ChatGPT', 'paseo-chatgpt':'ChatGPT · imported', 'paseo-codex_local':'Codex local · imported', 'paseo-codex_cloud':'Codex cloud · imported'}[provider] || provider || 'Unknown provider';
 }
 const projectNames = new Map();
 let pendingConversationStore;
@@ -62,7 +62,7 @@ function drawList() {
     if(!c.pending)appendPinMarker(title,c.pinned === true);
     metadata.textContent = c.pending?'Not saved to library yet':providerLabel(c.provider);
     if(c.pending)metadata.className='pending-conversation-status';
-    metadata.hidden = !c.pending && $('history-source').value === 'chatgpt';
+    metadata.hidden = !c.pending && c.provider !== 'perplexity' && $('history-source').value === 'chatgpt';
     if (!c.pending&&!c.provider?.startsWith('paseo-') && Number.isFinite(c.message_count)) metadata.textContent += ` · ${c.message_count} messages`;
     button.append(title, metadata);
     if (!c.pending && c.project) {

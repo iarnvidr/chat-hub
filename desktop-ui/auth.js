@@ -21,22 +21,34 @@ function applyCapabilities(value = {}) {
     element.hidden = caps[name] !== true;
   }
   document.querySelectorAll('[data-server-only]').forEach(element => { element.hidden = false; });
+  return caps;
+}
+
+async function configureWorker(caps) {
+  const workers = navigator.serviceWorker;
+  if (!workers) return;
+  if (caps.dev_mode === true || caps.service_worker !== true) {
+    const url = new URL('./service-worker.js', window.location.href).href;
+    for (const registration of await workers.getRegistrations()) {
+      const worker = registration.active || registration.waiting || registration.installing;
+      if (worker?.scriptURL === url) await registration.unregister();
+    }
+  } else {
+    await workers.register('./service-worker.js', {updateViaCache: 'none'});
+  }
 }
 
 async function resume() {
   try {
-    const caps = await bridge.capabilities();
-    if (caps?.authenticated !== true) return {authenticated:false, tokenRequired:false};
-    applyCapabilities(caps);
-    const loginRequired = caps.login_required !== false;
+    const session = await bridge.capabilities();
+    if (session?.authenticated !== true) return {authenticated:false, tokenRequired:false};
+    const caps = applyCapabilities(session);
+    const loginRequired = session.login_required !== false;
     document.getElementById('server-logout').hidden = !loginRequired;
     const syncState = document.getElementById('workspace-sync-state');
     if (syncState) syncState.textContent = loginRequired ? 'Server session active' : 'Server connected';
-    if (caps.dev_mode === true || caps.service_worker !== true) {
-      await navigator.serviceWorker?.getRegistrations().then(registrations => Promise.all(registrations.map(registration => registration.unregister())));
-    } else if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./service-worker.js').catch(() => {});
-    }
+    // Browser storage restrictions must never turn a valid session into a login error.
+    configureWorker(caps).catch(() => {});
     gate.hidden = true;
     document.querySelector('.skip-link').hidden = false;
     window.dispatchEvent(new Event('chat-hub:authenticated'));

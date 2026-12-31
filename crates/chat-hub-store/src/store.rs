@@ -532,7 +532,7 @@ impl Store {
             |r| r.get(0),
         )?;
         let filter = match source {
-            "chatgpt" => "p.provider IN ('chatgpt','paseo-chatgpt')",
+            "chatgpt" => "p.provider IN ('chatgpt','paseo-chatgpt','perplexity')",
             "codex" => "p.provider LIKE 'codex%' OR p.provider LIKE 'paseo-codex%'",
             "all" => "1=1",
             _ => return Err(Error::Configuration("invalid source".into())),
@@ -1229,7 +1229,7 @@ impl Store {
             let lim = limit.min(101) as i64;
             let source_filter = match source {
                 "all" => "",
-                "chatgpt" => "provider IN ('chatgpt','paseo-chatgpt') AND ",
+                "chatgpt" => "provider IN ('chatgpt','paseo-chatgpt','perplexity') AND ",
                 "codex" => "(provider LIKE 'codex%' OR provider LIKE 'paseo-codex%') AND ",
                 _ => return Err(Error::Configuration("invalid source".into())),
             };
@@ -1510,10 +1510,10 @@ impl Store {
             let mut total_bytes = 0usize;
             while hits.len() < limit.min(101) && scanned < 1024 {
                 let lim = (limit.min(101) - hits.len()).min(1024 - scanned) as i64;
-                let source_message_filter = match source { "all" => "", "chatgpt" => " AND f.conversation_id IN (SELECT id FROM conversations WHERE provider IN ('chatgpt','paseo-chatgpt'))", "codex" => " AND f.conversation_id IN (SELECT id FROM conversations WHERE provider LIKE 'codex%' OR provider LIKE 'paseo-codex%')", _ => return Err(Error::Configuration("invalid source".into())) };
+                let source_message_filter = match source { "all" => "", "chatgpt" => " AND f.conversation_id IN (SELECT id FROM conversations WHERE provider IN ('chatgpt','paseo-chatgpt','perplexity'))", "codex" => " AND f.conversation_id IN (SELECT id FROM conversations WHERE provider LIKE 'codex%' OR provider LIKE 'paseo-codex%')", _ => return Err(Error::Configuration("invalid source".into())) };
                 let source_title_filter = match source {
                     "all" => "",
-                    "chatgpt" => " AND c.provider IN ('chatgpt','paseo-chatgpt')",
+                    "chatgpt" => " AND c.provider IN ('chatgpt','paseo-chatgpt','perplexity')",
                     "codex" => " AND (c.provider LIKE 'codex%' OR c.provider LIKE 'paseo-codex%')",
                     _ => return Err(Error::Configuration("invalid source".into())),
                 };

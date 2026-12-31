@@ -124,4 +124,11 @@ test('the web bridge sends prompts as CSRF-protected same-origin POSTs and reads
   assert.deepEqual(JSON.parse(prompt.options.body), {conversation_id: null, text: 'hi'});
   assert.equal(status.url, '/api/live/status');
   assert.equal(status.options.headers['X-CSRF-Token'], undefined);
+  await bridge.startPerplexity('example-thread', null);
+  await bridge.perplexityProgress('abc');
+  assert.equal(calls[2].url, '/api/live/perplexity');
+  assert.equal(calls[2].options.headers['X-CSRF-Token'], 'token123');
+  assert.deepEqual(JSON.parse(calls[2].options.body), {slug:'example-thread', text:null});
+  assert.equal(calls[3].url, '/api/live/perplexity/abc');
+  assert.equal(calls[3].options.cache, 'no-store');
 });

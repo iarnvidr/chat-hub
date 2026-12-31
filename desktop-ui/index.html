@@ -2,12 +2,15 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#111318">
   <!-- Replaced by chat-hub-web at serve time; native desktop does not use this. -->
   <meta name="chat-hub-auth-mode" content="server">
-  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="manifest" href="./manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="apple-touch-icon" href="./icon-180.png">
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <meta name="apple-mobile-web-app-title" content="Chat Hub">
   <title>Chat Hub</title>
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="./update-menu.css">
@@ -21,6 +24,7 @@
   <link rel="stylesheet" href="./project-hover.css">
   <link rel="stylesheet" href="./pin-marker.css">
   <link rel="stylesheet" href="./pending-conversations.css">
+  <link rel="stylesheet" href="./web-mobile.css">
 </head>
 <body>
   <a class="skip-link" href="#library-reader">Skip to conversations</a>
@@ -78,7 +82,16 @@
           <section id="live-panel" class="live-panel" hidden aria-label="Send a message">
             <article id="live-output" class="message archive-message" data-speaker="assistant" hidden><div class="role archive-message__meta">ASSISTANT</div><div id="live-output-body" class="markdown archive-message__body"></div></article>
             <p id="live-status" role="status" aria-live="polite"></p>
-            <form id="live-composer"><label for="live-text"><span id="live-target">New chat</span></label><textarea id="live-text" rows="3" placeholder="Message ChatGPT…" autocomplete="off"></textarea><div class="actions"><button id="live-send" class="primary" type="submit">Send</button><button id="live-close" type="button">Close</button></div></form>
+            <form id="live-composer">
+              <label for="live-text" id="live-target">New chat</label>
+              <select id="live-provider" aria-label="Provider and action" hidden>
+                <option value="chatgpt">ChatGPT</option>
+                <option value="perplexity">Perplexity</option>
+                <option value="save">Perplexity · Save an existing thread</option>
+              </select>
+              <textarea id="live-text" rows="3" placeholder="Message ChatGPT…" autocomplete="off"></textarea>
+              <div class="actions"><button id="live-send" class="primary" type="submit">Send</button><button id="live-close" type="button">Close</button></div>
+            </form>
           </section>
         </section>
         <section id="provider-shell" hidden aria-label="ChatGPT"><div class="provider-toolbar"><span id="provider-title" class="sr-only">New conversation</span><p id="provider-view-status" role="status" aria-live="polite">Loading ChatGPT…</p><div class="actions"><button id="provider-reload" type="button">Reload</button><button id="provider-back" type="button">Read saved copy</button></div></div><div id="provider-host" aria-label="ChatGPT browser area"></div></section>
@@ -86,10 +99,16 @@
       <main id="settings-page" tabindex="-1" hidden aria-labelledby="settings-title">
         <header class="settings-header"><button id="settings-back" type="button">← Back to chat</button><h1 id="settings-title">Settings</h1></header>
         <div class="settings-body">
+          <section class="settings-section" data-server-only hidden aria-labelledby="web-app-title">
+            <h2 id="web-app-title">Chat Hub on this device</h2>
+            <p id="web-app-mode"></p>
+            <p id="web-install-help" hidden>Choose Install in your browser’s menu. On iPhone or iPad, open Share in Safari and select Add to Home Screen.</p>
+            <button type="button" class="primary" id="web-install" hidden>Install Chat Hub</button>
+          </section>
           <section class="settings-section" aria-labelledby="appearance-title"><h2 id="appearance-title">Appearance</h2><p>Color scheme</p><div id="color-schemes" class="color-schemes" role="group" aria-label="Color scheme"></div><p id="color-scheme-status" role="status" aria-live="polite"></p></section>
           <section class="settings-section" data-capability="provider_view" aria-labelledby="connection-title"><h2 id="connection-title">ChatGPT</h2><p>History syncs in the background when ChatGPT is connected. Saved conversations stay available offline.</p><div class="actions"><button id="connect-chatgpt" type="button">Connect ChatGPT</button><button id="sync-history" type="button">Sync history</button></div><p id="history-sync-status" role="status" aria-live="polite"></p></section>
           <section class="settings-section" data-capability="capture_controls" aria-labelledby="capture-title"><h2 id="capture-title">Save live conversations</h2><div class="capture-preferences"><label for="capture-enabled-toggle"><input id="capture-enabled-toggle" type="checkbox" disabled> Save live chats on this Mac</label><p>Keep a local copy of conversations and replies captured in Chat Hub. Changes apply after restart.</p><div class="actions"><button id="save-capture-setting" type="button" disabled>Save setting</button><button id="restart-capture-settings" type="button" hidden>Restart to apply</button></div><p id="capture-preferences-status" role="status" aria-live="polite">Loading capture settings…</p></div></section>
-          <section class="settings-section" aria-labelledby="library-title"><h2 id="library-title">Library</h2><p>Import a ChatGPT export, or keep a portable copy of your local library.</p><details class="library-tools"><summary>Library tools</summary><div class="library-tools-menu"><button id="import" data-capability="import_export" type="button">Import export</button><button id="backup-library" data-capability="native_file_dialog" type="button">Save library backup</button><button id="restore-library" data-capability="native_file_dialog" type="button">Restore backup</button><button id="export-library-json" data-capability="native_file_dialog" type="button">Export library as JSON</button></div></details></section>
+          <section class="settings-section" data-capability="import_export" aria-labelledby="library-title"><h2 id="library-title">Library</h2><p>Import a ChatGPT export, or keep a portable copy of your local library.</p><details class="library-tools"><summary>Library tools</summary><div class="library-tools-menu"><button id="import" data-capability="import_export" type="button">Import export</button><button id="backup-library" data-capability="native_file_dialog" type="button">Save library backup</button><button id="restore-library" data-capability="native_file_dialog" type="button">Restore backup</button><button id="export-library-json" data-capability="native_file_dialog" type="button">Export library as JSON</button></div></details></section>
           <section class="settings-section" aria-labelledby="catalog-title"><h2 id="catalog-title">Chat index</h2><p>Saved chats are indexed locally for the overview, shared keywords and message graphs. Rebuilding does not change the original conversations.</p><button id="rebuild-catalog" data-capability="catalog_write" type="button">Rebuild index</button><p id="catalog-status" role="status" aria-live="polite"></p></section>
           <section class="settings-section" data-capability="updater" aria-labelledby="software-title"><h2 id="software-title">Software</h2><p id="version" data-testid="app-version">Loading…</p><details class="update-menu"><summary>Software updates</summary><section class="update-card"><h3>Software updates</h3><p>Stable channel</p><div class="actions"><button id="check" data-testid="check-updates">Check for updates</button><button id="install" hidden>Update &amp; relaunch</button></div><div id="message" data-testid="update-message" role="status" aria-live="polite">Checking version…</div></section></details></section>
           <details class="settings-section diagnostics" data-capability="desktop_diagnostics"><summary>Service details</summary><div id="health" aria-live="polite">Starting local service…</div><div id="capture-health" aria-live="polite"></div><button id="retry-health" class="quiet" hidden>Retry connection</button></details>
@@ -100,6 +119,7 @@
   <div id="app-status" class="app-status" role="status" aria-live="polite"></div>
   <script type="module" src="./disclosure-menus.js"></script>
   <script type="module" src="./app.js"></script>
+  <script type="module" src="./web-install.js"></script>
   <script type="module" src="./auth.js"></script>
   <script type="module" src="./restore.js"></script>
   <script type="module" src="./capture-status.js"></script>

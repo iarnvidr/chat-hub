@@ -26,7 +26,7 @@ class Element {
   focus() { this.focused = true; }
 }
 
-async function setup(capabilities, authMode = 'authelia') {
+async function setup(capabilities, authMode = 'authelia', serviceWorker = {}) {
   const nodes = new Map();
   const el = key => {
     if (!nodes.has(key)) nodes.set(key, new Element());
@@ -62,18 +62,34 @@ async function setup(capabilities, authMode = 'authelia') {
     window: {
       ChatHub: {transport:'http'},
       dispatchEvent: () => {},
-      location: {reload: () => { reloads++; }},
+      location: {href:'https://chat.test/', reload: () => { reloads++; }},
     },
     navigator: {
-      serviceWorker: {getRegistrations: async () => []},
+      serviceWorker: {getRegistrations: async () => [], ...serviceWorker},
     },
-    Event: class Event { constructor(type) { this.type = type; } },
+    URL, Event: class Event { constructor(type) { this.type = type; } },
   };
   vm.runInNewContext(script, context, {filename:'desktop-ui/auth.js'});
   await new Promise(resolve => setImmediate(resolve));
   return {gate, form, reconnect, token, skip, el, tokenLogins: () => tokenLogins,
     reloads: () => reloads};
 }
+
+test('stable server registers the worker using nested capabilities, dev removes only its own', async () => {
+  const calls = [];
+  const workers = {
+    register: async url => calls.push(url),
+    getRegistrations: async () => ['other.js', 'service-worker.js'].map(name => ({
+      active: {scriptURL: 'https://chat.test/' + name}, unregister: () => calls.push(name),
+    })),
+  };
+  for (const dev_mode of [false, true]) {
+    const h = await setup({authenticated:true, login_required:false,
+      capabilities:{read:true, dev_mode, service_worker:!dev_mode}}, 'authelia', workers);
+    assert.equal(h.gate.hidden, true);
+  }
+  assert.deepEqual(calls, ['./service-worker.js', 'service-worker.js']);
+});
 
 test('Authelia-authenticated owner opens library with no extra token form', async () => {
   const h = await setup({authenticated:true,login_required:false,

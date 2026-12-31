@@ -7,6 +7,7 @@ Environment:
   CHAT_HUB_BROWSER_STATUS_ADDR  loopback listener for GET /status and POST /prompt (default 127.0.0.1:8790)
   CHAT_HUB_BROWSER_SECRET_FILE  file holding the bearer secret for POST /prompt (unset: prompts disabled)
   CHAT_HUB_SWEEP_INTERVAL_SECONDS  base sweep interval (default 1800)
+  CHAT_HUB_PERPLEXITY        set to 1 to enable an isolated Perplexity web profile
 """
 from __future__ import annotations
 import asyncio
@@ -21,6 +22,7 @@ from browser import HeadlessBrowser
 from collector import Collector
 from policy import prompt_target_url, prompt_text_ok
 from prompts import PromptJobs
+from perplexity import PerplexityBrowser, PerplexityJobs, target
 
 
 def loopback_addr(value: str) -> tuple[str, int]:
@@ -49,7 +51,8 @@ def authorized(header: str, secret: str) -> bool:
 
 
 async def status_server(collector: Collector, host: str, port: int,
-                        prompts: PromptJobs | None = None, secret: str | None = None):
+                        prompts: PromptJobs | None = None, secret: str | None = None,
+                        perplexity: PerplexityJobs | None = None):
     """Loopback control surface.
 
     GET /status: metadata only (state, last sweep, counters, live state), never chat content.
@@ -79,6 +82,8 @@ async def status_server(collector: Collector, host: str, port: int,
                 headers[name.strip().lower()] = value.strip()
             if line[:2] == ["GET", "/status"]:
                 reply("200 OK", status())
+            elif perplexity and secret and len(line) >= 2 and line[1].startswith("/perplexity/"):
+                await perplexity_request(reader, reply, headers, line[0], line[1].removeprefix("/perplexity/"))
             elif line[:2] == ["POST", "/prompt"] and prompts and secret:
                 await prompt(reader, reply, headers)
             else:
@@ -90,6 +95,32 @@ async def status_server(collector: Collector, host: str, port: int,
             pass
         finally:
             writer.close()
+
+    async def perplexity_request(reader, reply, headers, method, job):
+        if not authorized(headers.get("authorization", ""), secret):
+            return reply("401 Unauthorized", {})
+        if len(job) != 64 or any(c not in "0123456789abcdef" for c in job):
+            return reply("400 Bad Request", {})
+        if method == "GET":
+            if job != perplexity.job:
+                return reply("404 Not Found", {})
+            return reply("200 OK", perplexity.result)
+        if method != "POST":
+            return reply("405 Method Not Allowed", {})
+        try:
+            length = int(headers.get("content-length", "0"))
+            if not 0 < length <= 200_000:
+                raise ValueError()
+            body = json.loads(await asyncio.wait_for(reader.readexactly(length), 10))
+            slug, text = body["slug"], body["text"]
+            target(slug)
+            if not (slug and text is None) and not prompt_text_ok(text):
+                raise ValueError()
+        except (ValueError, KeyError, TypeError):
+            return reply("400 Bad Request", {})
+        if not perplexity.submit(job, slug, text):
+            return reply("409 Conflict", {})
+        reply("202 Accepted", {})
 
     async def prompt(reader, reply, headers) -> None:
         if not authorized(headers.get("authorization", ""), secret):
@@ -128,8 +159,11 @@ async def main() -> int:
                               proxy_port, ca_cert)
     collector = Collector(browser, float(os.environ.get("CHAT_HUB_SWEEP_INTERVAL_SECONDS", "1800")))
     prompts = PromptJobs(browser)
+    perplexity = None
+    if os.environ.get("CHAT_HUB_PERPLEXITY") == "1":
+        perplexity = PerplexityJobs(PerplexityBrowser(browser.root / "perplexity", proxy_port))
     server = await status_server(collector, status_host, status_port, prompts,
-                                 load_secret(os.environ.get("CHAT_HUB_BROWSER_SECRET_FILE")))
+                                 load_secret(os.environ.get("CHAT_HUB_BROWSER_SECRET_FILE")), perplexity)
     stop = asyncio.Event()
     for name in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(name, stop.set)
@@ -140,6 +174,8 @@ async def main() -> int:
     finally:
         await collector.stop()
         await prompts.stop()
+        if perplexity:
+            await perplexity.stop()
         await browser.close()
         server.close()
         await server.wait_closed()
