@@ -87,13 +87,19 @@ pub async fn session(
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     };
     let result: Value = serde_json::from_slice(&reply).map_err(|_| StatusCode::BAD_GATEWAY)?;
-    let name = match result["state"].as_str() {
-        Some(
-            s @ ("connected" | "needs_sign_in" | "code" | "retry_code" | "cooldown" | "invalid"
-            | "busy"),
-        ) => s,
-        _ => "unavailable",
-    };
+    const STATES: &[&str] = &[
+        "connected",
+        "needs_sign_in",
+        "code",
+        "retry_code",
+        "cooldown",
+        "invalid",
+        "busy",
+    ];
+    let name = result["state"]
+        .as_str()
+        .filter(|s| STATES.contains(s))
+        .unwrap_or("unavailable");
     Ok(Json(json!({"state":name})))
 }
 
