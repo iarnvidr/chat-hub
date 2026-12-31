@@ -1,5 +1,5 @@
 import {fixtureAdapter, httpBridge, normalizeList, normalizeSearch} from './data.js';
-import {branchChoices,orderedMessages,messageText,hasUnsupportedContent,renderMarkdown,speakerPresentation,decorateArchiveTranscript} from './render.js';
+import {branchChoices,orderedMessages,readerMarkdown,hasUnsupportedContent,renderMarkdown,speakerPresentation,decorateArchiveTranscript} from './render.js';
 import {updateStatus} from './status.js';
 import {createConversationTabs, findCapturedChatRecord} from './conversation-tabs.js';
 import {installTabShortcuts} from './tab-shortcuts.js';
@@ -391,6 +391,8 @@ function openConversation(id, leafNodeId, anchorNodeId, options={}) {
   $('reader-empty').hidden = true;
   $('reader').hidden = false;
   $('title').textContent = 'Loading…';
+  $('reader-details').setAttribute('aria-expanded', 'false');
+  $('branch').closest('label').hidden = true;
   $('account-attribution').textContent = '';
   $('messages').replaceChildren();
   $('continue-chatgpt').hidden = true;
@@ -416,13 +418,15 @@ function openConversation(id, leafNodeId, anchorNodeId, options={}) {
       : scope.startsWith('chatgpt:observed:') ? 'Account attributed from provider request' : 'Account scope recorded';
     const select = $('branch');
     const cachedTranscript = c.conversation?.provider?.startsWith('paseo-');
-    select.closest('label').hidden = !!cachedTranscript;
+    const choices = branchChoices(c);
+    select.closest('label').hidden = !!cachedTranscript || choices.length < 2;
     if (cachedTranscript) $('account-attribution').textContent = 'Saved copy · read offline or continue this chat in ChatGPT';
     select.replaceChildren();
-    for (const n of branchChoices(c)) {
+    for (const [index, n] of choices.entries()) {
       const option = document.createElement('option');
       option.value = n.id;
-      option.textContent = n.id === c.selection?.selected_node_id ? 'Current selected branch' : `Branch · ${n.id}`;
+      option.textContent = `Branch ${index + 1} of ${choices.length}`;
+      option.title = n.id;
       option.selected = n.id === c.selection?.selected_node_id;
       select.append(option);
     }
@@ -442,10 +446,14 @@ function openConversation(id, leafNodeId, anchorNodeId, options={}) {
     $('messages').textContent = safeError(code.includes('response_too_large') ? 'response_too_large' : code);
   });
 }
+$('reader-details').addEventListener('click', event => {
+  const button = event.currentTarget;
+  button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'));
+});
 function messageDomId(conversationId,nodeId){return `message-${encodeURIComponent(conversationId)}-${encodeURIComponent(nodeId)}`;}
 $('tag-filter').addEventListener('change',()=>loadList($('search').value,true));
 window.addEventListener('chat-hub:tags-updated',()=>loadList($('search').value,true));
-function drawMessages(leaf){const root=$('messages');root.replaceChildren();try{for(const m of orderedMessages(conversation,leaf)){const article=document.createElement('article'),role=document.createElement('div'),body=document.createElement('div'),speaker=speakerPresentation(m);article.className='message archive-message';article.dataset.speaker=speaker.key;role.className='role archive-message__meta';role.textContent=speaker.label;body.className='markdown archive-message__body';const text=messageText(m);if(text)renderMarkdown(text,body);if(m.role==='archive')decorateArchiveTranscript(body);if(hasUnsupportedContent(m)){const marker=document.createElement('div');marker.className='unsupported-content';marker.textContent='[Unsupported content]';body.append(marker);}article.id=messageDomId(conversation.id,m.node_id||'unknown');article.dataset.nodeId=m.node_id||'';article.append(role,body);root.append(article);}}catch(e){root.textContent=safeError(errText(e));}}
+function drawMessages(leaf){const root=$('messages');root.replaceChildren();try{for(const m of orderedMessages(conversation,leaf)){const article=document.createElement('article'),role=document.createElement('div'),body=document.createElement('div'),speaker=speakerPresentation(m);article.className='message archive-message';article.dataset.speaker=speaker.key;role.className='role archive-message__meta';role.textContent=speaker.label;body.className='markdown archive-message__body';const text=readerMarkdown(m,conversation.provider);if(text)renderMarkdown(text,body);if(m.role==='archive')decorateArchiveTranscript(body);if(hasUnsupportedContent(m)){const marker=document.createElement('div');marker.className='unsupported-content';marker.textContent='[Unsupported content]';body.append(marker);}article.id=messageDomId(conversation.id,m.node_id||'unknown');article.dataset.nodeId=m.node_id||'';article.append(role,body);root.append(article);}}catch(e){root.textContent=safeError(errText(e));}}
 $('back-to-library').addEventListener('click',()=>{document.body.classList.remove('mobile-reader');const target=lastConversationButton?.isConnected?lastConversationButton:$('search');target.focus();});$('search').addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(()=>loadList($('search').value,true),150);});$('import').addEventListener('click',async()=>{const b=$('import');b.disabled=true;b.textContent='Importing…';try{const r=await adapter.importChatgptExport();if(r?.cancelled){$('app-status').textContent='Import cancelled.';return;}if(!r||!r.result||typeof r.result!=='object')throw Error('Invalid import receipt');const x=r?.result||{},errs=Array.isArray(x.errors)?x.errors:[];$('app-status').textContent=`Import finished: ${x.imported??0} imported, ${x.updated??0} updated, ${x.unchanged??0} unchanged, ${x.failed??0} failed${x.errors_truncated?` (error list truncated; showing ${errs.length})`:''}${errs.length?`. ${errs.map(e=>e.message||String(e)).join('; ')}`:'.'}`;await loadList($('search').value,true);}catch(e){showError(`Import failed: ${errText(e)}`);}finally{b.disabled=false;b.textContent='Import export';}});$('load-more')?.addEventListener('click',()=>{if(cursor)loadList(queryValue,false);});const status=()=>updateStatus({invoke:native?invoke:null,setVersion:v=>$('version').textContent=v,setMessage:v=>$('message').textContent=v,setHealth:v=>$('health').textContent=v,setRetryVisible:v=>{$('retry-health').hidden=!v;}});$('retry-health').addEventListener('click',status);
 let saveBusy=false;function setSaveBusy(v){saveBusy=v;$('backup-library').disabled=v;$('export-library-json').disabled=v;}const saveErrors={cancelled:'Save cancelled.',invalid_request:'The save request was invalid.',unauthorized:'Sign in to the desktop service before saving.',busy:'The desktop service is busy. Try again later.',archive_busy:'Another archive save is already in progress.',service_unavailable:'The desktop service is unavailable. Try again later.',not_found:'The library was not found.',permission_denied:'The destination could not be written.',io_error:'The destination could not be written.',archive_published:'The backup file was published, but its durability could not be confirmed. Check the saved file before trying again.'};async function saveLibrary(button,command,kind){if(!native||saveBusy)return;setSaveBusy(true);button.textContent=kind==='backup'?'Saving backup…':'Exporting JSON…';$('app-status').textContent=kind==='backup'?'Choose where to save the library backup.':'Choose where to export the library as JSON.';try{const r=await invoke(command);if(!r||typeof r.cancelled!=='boolean'||typeof r.published!=='boolean'||typeof r.durability_confirmed!=='boolean'||r.kind!==kind)throw Error('invalid_request');if(r.cancelled){$('app-status').textContent='Save cancelled.';return;}if(r.published&&!r.durability_confirmed){$('app-status').textContent='The file was published, but its durability could not be confirmed. Check the saved file before trying again.';return;}if(r.published&&r.durability_confirmed){$('app-status').textContent=kind==='backup'?'Library backup saved.':'Library JSON export saved.';return;}$('app-status').textContent='The save did not complete.';}catch(e){const code=typeof e==='string'?e:e?.code;const safe=String(code||'').toLowerCase().replace(/[^a-z0-9_]/g,'');$('app-status').textContent=saveErrors[safe]||'The save could not be completed.';}finally{setSaveBusy(false);button.textContent=kind==='backup'?'Save library backup':'Export library as JSON';}}$('backup-library').addEventListener('click',()=>saveLibrary($('backup-library'),'backup_library','backup'));$('export-library-json').addEventListener('click',()=>saveLibrary($('export-library-json'),'export_library_json','json'));
 let updateBusy=false;function setUpdateBusy(v){updateBusy=v;$('check').disabled=v;$('install').disabled=v;}
