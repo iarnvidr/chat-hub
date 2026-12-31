@@ -766,6 +766,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         None => None,
     };
+    if let Some(service) = live.as_ref().filter(|l| l.perplexity.is_some()) {
+        let revisions =
+            store.cached_revisions("perplexity", "perplexity-web", perplexity::PARSER)?;
+        tokio::spawn(perplexity::sync(service.clone(), revisions));
+    }
     let api_token = random_secret()?;
     let state = WebState {
         auth,
@@ -796,6 +801,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/live/prompt", post(live::prompt))
         .route("/api/live/perplexity", post(perplexity::submit))
         .route("/api/live/perplexity/session", post(perplexity::session))
+        .route(
+            "/api/live/perplexity/history",
+            get(perplexity::history_status).post(perplexity::refresh),
+        )
         .route("/api/live/perplexity/:job", get(perplexity::progress))
         .merge(api)
         .fallback_service(static_files)

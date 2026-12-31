@@ -9,14 +9,27 @@ use axum::{
 };
 use chat_hub_runtime::service::ObservationWriter;
 use chat_hub_store::store::{GraphNode, Observation};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::sync::Mutex;
+use std::{collections::HashMap, sync::Arc};
+use tokio::sync::{Mutex, Notify};
+
+pub const PARSER: &str = "perplexity-web-v2";
+
+#[derive(Clone, Copy, Serialize)]
+struct Progress {
+    state: &'static str,
+    discovered: usize,
+    saved: usize,
+    failed: usize,
+}
 
 pub struct Capture {
     writer: ObservationWriter,
     job: Mutex<Option<Job>>,
+    history: Mutex<Progress>,
+    refresh: Notify,
 }
 
 struct Job {
@@ -30,6 +43,8 @@ impl Capture {
         Self {
             writer,
             job: Mutex::new(None),
+            history: Mutex::new(Progress::starting()),
+            refresh: Notify::new(),
         }
     }
 }
@@ -100,6 +115,11 @@ pub async fn session(
         .as_str()
         .filter(|s| STATES.contains(s))
         .unwrap_or("unavailable");
+    if name == "connected" && payload["action"] == "code" {
+        if let Some(capture) = &live.perplexity {
+            capture.refresh.notify_one();
+        }
+    }
     Ok(Json(json!({"state":name})))
 }
 
@@ -233,7 +253,7 @@ fn normalize(request: &Request, result: &Value) -> Option<Observation> {
                 role: Some(role.to_string()),
                 parts: vec![json!(text)],
                 author: None,
-                create_time: None,
+                create_time: result["times"][i].as_f64().map(|t| json!(t)),
             });
             parent = Some(key);
         }
@@ -251,18 +271,225 @@ fn normalize(request: &Request, result: &Value) -> Option<Observation> {
         account_scope: "perplexity-web".into(),
         source_id: slug.into(),
         url: Some(format!("https://www.perplexity.ai/search/{slug}")),
-        title: turns[0][0].as_str()?.chars().take(120).collect(),
+        title: result["title"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(turns[0][0].as_str()?)
+            .chars()
+            .take(120)
+            .collect(),
         current_node: parent,
         graph,
-        raw_payload: json!({"slug":slug,"turns":turns}),
+        raw_payload: json!({"slug":slug,"turns":turns,"update_time":result["updated"]}),
         source_time: None,
         observed_ms: SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .ok()?
             .as_millis() as i64,
-        parser: "perplexity-web-v1".into(),
-        completeness: "rendered".into(),
+        parser: PARSER.into(),
+        completeness: if result["times"].is_array() {
+            "transcript"
+        } else {
+            "rendered"
+        }
+        .into(),
     })
+}
+
+impl Progress {
+    fn starting() -> Self {
+        Self {
+            state: "listing",
+            discovered: 0,
+            saved: 0,
+            failed: 0,
+        }
+    }
+}
+
+pub async fn history_status(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
+    if !has_read_access(&state, &headers) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let capture = state
+        .live
+        .as_ref()
+        .and_then(|l| l.perplexity.as_ref())
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let progress = *capture.history.lock().await;
+    Ok(Json(json!(progress)))
+}
+
+pub async fn refresh(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
+    check_bridge_access(&state, &headers)?;
+    let capture = state
+        .live
+        .as_ref()
+        .and_then(|l| l.perplexity.as_ref())
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let mut progress = capture.history.lock().await;
+    if !matches!(progress.state, "listing" | "saving") {
+        *progress = Progress::starting();
+        capture.refresh.notify_one();
+    }
+    Ok(Json(json!(*progress)))
+}
+
+async fn read_library(live: &Live, body: Value) -> Result<Value, &'static str> {
+    let (200, data) = live
+        .request("POST", "/perplexity/history", body.to_string().as_bytes())
+        .await
+        .map_err(|_| "unavailable")?
+    else {
+        return Err("unavailable");
+    };
+    let result: Value = serde_json::from_slice(&data).map_err(|_| "unavailable")?;
+    match result["state"].as_str() {
+        Some("needs_sign_in") => Err("needs_sign_in"),
+        Some("unavailable") => Err("unavailable"),
+        _ => Ok(result),
+    }
+}
+
+#[derive(Deserialize)]
+struct Item {
+    slug: String,
+    revision: Option<String>,
+    count: usize,
+}
+
+async fn inventory(live: &Live, capture: &Capture) -> Result<Vec<Item>, &'static str> {
+    let mut items = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    // The reported total can be capped, and filtered pages can be short.
+    // Reconcile both directions plus pinned threads, stopping at an empty page.
+    for order in ["newest", "oldest", "pinned"] {
+        let mut offset = 0;
+        let mut last = None;
+        loop {
+            let mut page = read_library(live, json!({"order":order,"offset":offset})).await?;
+            let rows: Vec<Item> =
+                serde_json::from_value(page["items"].take()).map_err(|_| "incomplete")?;
+            if rows.is_empty() {
+                break;
+            }
+            if last.as_ref() == Some(&rows[0].slug) || offset >= 1_000_000 {
+                return Err("incomplete");
+            }
+            last = Some(rows[0].slug.clone());
+            for item in rows {
+                if !valid_slug(&item.slug) {
+                    return Err("incomplete");
+                }
+                if seen.insert(item.slug.clone()) {
+                    items.push(item);
+                }
+            }
+            capture.history.lock().await.discovered = items.len();
+            if order == "pinned" {
+                break;
+            }
+            offset += 50;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+    Ok(items)
+}
+
+async fn import_thread(live: &Live, capture: &Capture, item: &Item) -> Result<(), &'static str> {
+    let result = read_library(live, json!({"slug":item.slug})).await?;
+    let request = Request {
+        slug: Some(item.slug.clone()),
+        text: None,
+    };
+    let mut observation = normalize(&request, &result).ok_or("incomplete")?;
+    if observation.graph.len() / 2 < item.count {
+        return Err("incomplete");
+    }
+    observation.source_time.clone_from(&item.revision);
+    capture
+        .writer
+        .save(observation)
+        .await
+        .ok_or("write_failed")?;
+    Ok(())
+}
+
+async fn sweep(
+    live: &Live,
+    capture: &Capture,
+    revisions: &mut HashMap<String, String>,
+) -> Result<(), &'static str> {
+    *capture.history.lock().await = Progress::starting();
+    let items = inventory(live, capture).await?;
+    capture.history.lock().await.state = "saving";
+    let mut consecutive_errors = 0;
+    for item in items {
+        if item.revision.is_none() || revisions.get(&item.slug) != item.revision.as_ref() {
+            tokio::time::sleep(Duration::from_millis(750)).await;
+            match import_thread(live, capture, &item).await {
+                Ok(()) => {
+                    consecutive_errors = 0;
+                    if let Some(revision) = item.revision {
+                        revisions.insert(item.slug, revision);
+                    }
+                }
+                Err(reason) => {
+                    capture.history.lock().await.failed += 1;
+                    consecutive_errors += 1;
+                    if reason == "needs_sign_in" || consecutive_errors >= 3 {
+                        return Err(reason);
+                    }
+                    continue;
+                }
+            }
+        }
+        capture.history.lock().await.saved += 1;
+    }
+    Ok(())
+}
+
+pub async fn sync(live: Arc<Live>, mut revisions: HashMap<String, String>) {
+    let Some(capture) = &live.perplexity else {
+        return;
+    };
+    let mut retry = 10;
+    loop {
+        let outcome = sweep(&live, capture, &mut revisions).await;
+        let mut progress = capture.history.lock().await;
+        progress.state = match outcome {
+            Err(reason) => reason,
+            Ok(()) if progress.failed > 0 => "incomplete",
+            Ok(()) => "complete",
+        };
+        let delay = match progress.state {
+            "complete" => {
+                retry = 10;
+                3600
+            }
+            "needs_sign_in" => 300,
+            _ => {
+                let delay = retry;
+                retry = (retry * 2).min(600);
+                delay
+            }
+        };
+        eprintln!(
+            "Perplexity history {} saved={} discovered={} failed={}",
+            progress.state, progress.saved, progress.discovered, progress.failed
+        );
+        drop(progress);
+        tokio::select! {
+            _ = capture.refresh.notified() => (),
+            _ = tokio::time::sleep(Duration::from_secs(delay)) => (),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -301,6 +528,33 @@ mod tests {
         ] {
             assert!(normalize(&request, &result).is_none());
         }
+    }
+
+    #[test]
+    fn sync_resumes_only_committed_revisions_for_the_same_provider_and_parser() {
+        let mut store = Store::in_memory().unwrap();
+        let request = Request {
+            slug: Some("example".into()),
+            text: None,
+        };
+        let data = json!({"slug":"example","title":"A real title","times":[123.0],"updated":124.0,
+                          "turns":[["question","answer"]]});
+        let mut observation = normalize(&request, &data).unwrap();
+        assert_eq!(observation.title, "A real title");
+        assert_eq!(observation.graph[0].create_time, Some(json!(123.0)));
+        observation.source_time = Some("revision".into());
+        store.ingest_observation(&observation).unwrap();
+        let versions = |parser| {
+            store
+                .cached_revisions("perplexity", "perplexity-web", parser)
+                .unwrap()
+        };
+        assert_eq!(versions(PARSER)["example"], "revision");
+        assert!(versions("other").is_empty());
+        assert!(store
+            .cached_revisions("perplexity", "other", PARSER)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

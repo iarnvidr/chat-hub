@@ -1,4 +1,4 @@
-"""Opt-in Perplexity web capture. Only the rendered thread leaves this profile."""
+"""Opt-in Perplexity web capture. Only normalized threads leave this profile."""
 import asyncio
 import re
 import time
@@ -33,11 +33,11 @@ def target(slug):
 
 def thread(url):
     parts = urlsplit(url)
-    slug = parts.path.removeprefix("/search/").rstrip("/")
-    if not slug or not url.startswith(HOME + "search/"):
+    match = re.fullmatch(r"/(?:session|search)/([^/]+)/?", parts.path)
+    if not match or not url.startswith(HOME):
         raise ValueError("Not a thread")
-    if target(slug) != HOME.rstrip("/") + parts.path.rstrip("/"):
-        raise ValueError("Invalid thread")
+    slug = match[1]
+    target(slug)
     return slug
 
 
@@ -71,6 +71,36 @@ async def rendered(page, selectors):
 
 
 class PerplexityBrowser(HeadlessBrowser):
+    library_page = None
+
+    async def history(self, body):
+        from history import catalog, transcript
+        # A separate tab shares the signed-in profile and proxy but cannot
+        # navigate a live prompt or interrupt email verification.
+        if not self.context:
+            return {"state": "unavailable"}
+        page = self.library_page
+        if not page or page.is_closed():
+            page = self.library_page = await self.context.new_page()
+        if body == {"order": "newest", "offset": 0}:
+            await page.goto(HOME, wait_until="domcontentloaded", timeout=25000)
+            for _ in range(24):
+                if await sign_in_control(page).is_visible():
+                    return {"state": "needs_sign_in"}
+                if await page.locator(ACCOUNT).first.is_visible() and await page.locator(COMPOSER).count():
+                    break
+                await asyncio.sleep(.5)
+            else:
+                return {"state": "unavailable"}
+        if not page.url.startswith(HOME) or await sign_in_control(page).is_visible():
+            return {"state": "needs_sign_in"}
+        if set(body) == {"slug"}:
+            return await transcript(page, body["slug"])
+        order, offset = body.get("order"), body.get("offset")
+        if order not in ("newest", "oldest", "pinned") or type(offset) is not int or offset < 0:
+            raise ValueError("Invalid history request")
+        return await catalog(page, offset, order)
+
     async def _route(self, route, request):
         if allowed(request.url, request.resource_type, request.is_navigation_request()):
             await route.continue_()
@@ -131,6 +161,7 @@ class PerplexityBrowser(HeadlessBrowser):
         return "retry_code" if state == "code" else "unavailable"
 
     async def capture(self, slug, text, update):
+        from history import transcript
         await self.start()
         page = self.page
         await page.goto(target(slug), wait_until="domcontentloaded", timeout=45000)
@@ -152,10 +183,20 @@ class PerplexityBrowser(HeadlessBrowser):
         if slug:
             await page.locator(", ".join(ANSWERS)).first.wait_for(state="visible", timeout=15000)
         before = await rendered(page, ANSWERS)
+        structured = None
+        if slug:
+            try:
+                structured = await transcript(page, slug)
+            except Exception:
+                # Some web versions expose only the rendered conversation.
+                if len(await rendered(page, QUESTIONS)) != len(before):
+                    raise ValueError("Incomplete thread before sending") from None
+            if structured and text is None:
+                return structured
         if text is not None:
             if not slug and urlsplit(page.url).path != "/":
                 raise ValueError("Unexpected new chat destination")
-            if slug and (not before or len(await rendered(page, QUESTIONS)) != len(before)):
+            if slug and not before:
                 raise ValueError("Incomplete thread before sending")
             await editor.fill(text)
             await editor.press("Enter")
@@ -167,7 +208,7 @@ class PerplexityBrowser(HeadlessBrowser):
             if await sign_in_control(page).is_visible():
                 return {"state": "needs_sign_in"}
             replies = await rendered(page, ANSWERS)
-            if not replies or not replies[-1] or (text is not None and len(replies) <= len(before)):
+            if not replies or not replies[-1] or (text is not None and replies == before):
                 continue
             if len(replies) > 256 or sum(map(len, replies)) > 500_000:
                 raise ValueError("Thread too large")
@@ -176,9 +217,24 @@ class PerplexityBrowser(HeadlessBrowser):
                 update({"state": "streaming", "answer": replies[-1]})
             if time.monotonic() - changed < 3 or await page.locator(STOP).count():
                 continue
+            if not page.url.startswith((HOME + "search/", HOME + "session/")):
+                continue
             source = thread(page.url)
             if slug and slug != source:
                 raise ValueError("Wrong thread")
+            try:
+                saved = await transcript(page, source)
+            except Exception:
+                saved = None
+            if saved:
+                prior = len(structured["turns"]) if structured else (len(before) if slug else 0)
+                if text and (len(saved["turns"]) != prior + 1 or saved["turns"][-1][0].split() != text.split()):
+                    changed = time.monotonic()
+                    continue
+                return saved
+            if structured:
+                changed = time.monotonic()
+                continue
             if text and len(replies) != len(before) + 1:
                 raise ValueError("Unexpected number of replies")
             prompts = await rendered(page, QUESTIONS)

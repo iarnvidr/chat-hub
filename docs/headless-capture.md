@@ -100,12 +100,15 @@ values in the provider's page over HTTPS. It accepts no passwords, login links,
 cookies or scripts. Keep the profile private to the browser user. The PWA
 does not display the remote browser. An unrecognized account
 control or a signed-out page prevents submission. The proxy tunnels TLS
-for Perplexity. This adapter reads the rendered questions and answers.
+for Perplexity. A second tab in that same browser reads the owner's library
+over the same proxy. The browser sends the web process normalized text,
+thread identifiers, titles and timestamps over the private loopback channel.
 
 * Choose **New chat → Perplexity** to ask a question. Open a saved Perplexity
   conversation and choose **Continue chat** to reply in that thread.
 * Choose **New chat → Perplexity · Save an existing thread** and paste a
-  `https://www.perplexity.ai/search/…` link to capture without posting.
+  `https://www.perplexity.ai/search/…` or `https://www.perplexity.ai/session/…`
+  link to capture without posting.
   The browser constructs its own destination using only the thread slug.
 * The PWA polls the authenticated job for rendered answer updates. The web
   process finishes the job independently if the tab closes. Completed turns
@@ -113,11 +116,13 @@ for Perplexity. This adapter reads the rendered questions and answers.
   The status endpoint contains no prompts. If capture fails, check the
   provider thread before resending. Save its link to retry capture only.
 
-This captures the visible text of one thread at a time. It does not sweep
-the Perplexity account, archive attachments or preserve citation metadata.
-Selectors and the end-of-reply heuristic require acceptance against a real
-signed-in session. A provider UI change may prevent capture or truncate a
-reply. Synthetic tests do not establish live provider compatibility.
+History sync starts automatically and repeats hourly. **Settings → Perplexity**
+shows saved and discovered counts and lets you start a sync. Both sort orders
+and pinned threads are reconciled. The importer skips committed revisions on
+restart and never deletes previously saved threads. Failures are retried with
+backoff. Keep this profile dedicated to one account. The library stores text,
+not attachment files or separate citation metadata. Provider page or response
+changes can interrupt capture. A connected session alone does not verify a sync.
 
 ### Capture health
 

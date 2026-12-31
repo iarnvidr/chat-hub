@@ -99,7 +99,7 @@ async def status_server(collector: Collector, host: str, port: int,
     async def perplexity_request(reader, reply, headers, method, job):
         if not authorized(headers.get("authorization", ""), secret):
             return reply("401 Unauthorized", {})
-        if job == "session" and method == "POST":
+        if job in ("session", "history") and method == "POST":
             try:
                 size = int(headers.get("content-length", "0"))
                 if not 0 < size <= 1024:
@@ -109,6 +109,12 @@ async def status_server(collector: Collector, host: str, port: int,
                     raise ValueError()
             except (ValueError, TypeError):
                 return reply("400 Bad Request", {})
+            if job == "history":
+                try:
+                    result = await asyncio.wait_for(perplexity.browser.history(body), 50)
+                    return reply("200 OK", result)
+                except Exception:
+                    return reply("503 Service Unavailable", {"state": "unavailable"})
             return reply("200 OK", {"state": await perplexity.connect(body)})
         if len(job) != 64 or any(c not in "0123456789abcdef" for c in job):
             return reply("400 Bad Request", {})

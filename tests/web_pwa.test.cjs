@@ -48,6 +48,7 @@ test('only an exact Perplexity web thread may be saved by link', async () => {
   const {perplexityThread} = await import('../desktop-ui/continuation.js');
   const url = 'https://www.perplexity.ai/search/thread-8.x';
   assert.equal(perplexityThread(url+'?share=ignored'),'thread-8.x');
+  assert.equal(perplexityThread(url.replace('/search/', '/session/')), 'thread-8.x');
   for (const bad of [url+'/x',url+'%2f',url+'..',url.replace('.ai/','.ai.example/'),url.replace('https','http')]) {
     assert.equal(perplexityThread(bad),null);
   }

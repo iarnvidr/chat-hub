@@ -126,7 +126,7 @@ async function sendPerplexity(text) {
   const slug = save ? perplexityThread(text.trim()) : target;
   const status = $('live-status');
   if (save && !slug) {
-    status.textContent = 'Paste a link starting with https://www.perplexity.ai/search/';
+    status.textContent = 'Paste a Perplexity search or session link.';
     return;
   }
   const active = generation;
