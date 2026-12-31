@@ -120,7 +120,10 @@ History sync starts automatically and repeats hourly. **Settings → Perplexity*
 shows saved and discovered counts and lets you start a sync. Both sort orders
 and pinned threads are reconciled. The importer skips committed revisions on
 restart and never deletes previously saved threads. Failures are retried with
-backoff. Keep this profile dedicated to one account. The library stores text,
+backoff. Threads are paged by provider cursor and older links are matched
+using the thread identity in the signed-in library. Failed searches and
+completed searches without text retain their question without a synthetic
+reply. Keep this profile dedicated to one account. The library stores text,
 not attachment files or separate citation metadata. Provider page or response
 changes can interrupt capture. A connected session alone does not verify a sync.
 

@@ -67,7 +67,7 @@ async def status_server(collector: Collector, host: str, port: int,
 
     async def handle(reader, writer):
         def reply(code: str, body: dict) -> None:
-            data = json.dumps(body).encode()
+            data = json.dumps(body, ensure_ascii=False).encode()
             writer.write(f"HTTP/1.1 {code}\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n"
                          f"Content-Length: {len(data)}\r\nConnection: close\r\n\r\n".encode() + data)
 

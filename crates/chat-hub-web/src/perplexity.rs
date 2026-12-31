@@ -236,11 +236,21 @@ fn normalize(request: &Request, result: &Value) -> Option<Observation> {
     }
     let mut parent = None;
     let mut graph = Vec::new();
+    let mut unanswered = false;
     for (i, turn) in turns.iter().enumerate() {
         if turn.as_array()?.len() != 2 {
             return None;
         }
         for (index, role) in ["user", "assistant"].iter().enumerate() {
+            // Some library entries have a question but no provider answer.
+            // Preserve the question without creating a fake assistant node.
+            if index == 1 && turn[index].is_null() {
+                if request.text.is_some() && i + 1 == turns.len() {
+                    return None;
+                }
+                unanswered = true;
+                continue;
+            }
             let text = turn[index].as_str()?;
             if text.trim().is_empty() {
                 return None;
@@ -287,7 +297,9 @@ fn normalize(request: &Request, result: &Value) -> Option<Observation> {
             .ok()?
             .as_millis() as i64,
         parser: PARSER.into(),
-        completeness: if result["times"].is_array() {
+        completeness: if unanswered {
+            "unanswered"
+        } else if result["times"].is_array() {
             "transcript"
         } else {
             "rendered"
@@ -409,7 +421,13 @@ async fn import_thread(live: &Live, capture: &Capture, item: &Item) -> Result<()
         text: None,
     };
     let mut observation = normalize(&request, &result).ok_or("incomplete")?;
-    if observation.graph.len() / 2 < item.count {
+    if observation
+        .graph
+        .iter()
+        .filter(|n| n.role.as_deref() == Some("user"))
+        .count()
+        < item.count
+    {
         return Err("incomplete");
     }
     observation.source_time.clone_from(&item.revision);
@@ -528,6 +546,27 @@ mod tests {
         ] {
             assert!(normalize(&request, &result).is_none());
         }
+    }
+
+    #[test]
+    fn unanswered_history_keeps_the_question_but_cannot_complete_a_live_prompt() {
+        let mut request = Request {
+            slug: Some("example".into()),
+            text: None,
+        };
+        let mut data = json!({"slug":"example","turns":[["question",null]]});
+        let observation = normalize(&request, &data).unwrap();
+        assert_eq!(observation.graph.len(), 1);
+        assert_eq!(observation.current_node.as_deref(), Some("0-user"));
+        assert_eq!(observation.completeness, "unanswered");
+        let mut store = Store::in_memory().unwrap();
+        store.ingest_observation(&observation).unwrap();
+        request.text = Some("question".into());
+        assert!(normalize(&request, &data).is_none());
+        data["turns"] = json!([["unanswered", null], ["question", "response"]]);
+        let graph = normalize(&request, &data).unwrap().graph;
+        assert_eq!(graph.len(), 3);
+        assert_eq!(graph[1].parent_id.as_deref(), Some("0-user"));
     }
 
     #[test]
