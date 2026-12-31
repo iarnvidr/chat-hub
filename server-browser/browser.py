@@ -62,6 +62,7 @@ class HeadlessBrowser:
         try:
             self.context = await self.driver.chromium.launch_persistent_context(
                 str(self.profile), headless=True, accept_downloads=False,
+                executable_path=os.environ.get("CHAT_HUB_CHROMIUM") or None,
                 service_workers="block", chromium_sandbox=True,
                 proxy={"server": f"http://127.0.0.1:{self.proxy_port}"},
                 env={**os.environ, "HOME": str(self.root)},  # Chromium's NSS db lives in the profile root

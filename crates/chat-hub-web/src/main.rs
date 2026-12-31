@@ -22,6 +22,7 @@ use subtle::ConstantTimeEq;
 use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 
 mod live;
+mod perplexity;
 
 const SESSION_TTL: Duration = Duration::from_secs(12 * 60 * 60);
 const MAX_SESSIONS: usize = 64;
@@ -393,7 +394,7 @@ async fn capabilities(State(state): State<WebState>, headers: HeaderMap) -> Resp
     let stable = env::var("CHAT_HUB_WEB_MODE").is_ok_and(|mode| mode == "stable");
     let service_worker =
         stable && env::var("CHAT_HUB_WEB_SERVICE_WORKER").is_ok_and(|value| value == "1");
-    Json(serde_json::json!({"authenticated":true,"login_required":state.auth.login_required(),"capabilities":{"read":true,"writes":false,"catalog_write":false,"capture":state.capture,"live":state.live.is_some(),"capture_controls":false,"desktop":false,"desktop_diagnostics":false,"import_export":false,"native_file_dialog":false,"provider_view":false,"updater":false,"dev_mode":!stable,"service_worker":service_worker}})).into_response()
+    Json(serde_json::json!({"authenticated":true,"login_required":state.auth.login_required(),"capabilities":{"read":true,"writes":false,"catalog_write":false,"capture":state.capture,"live":state.live.is_some(),"perplexity_only":env::var("CHAT_HUB_PERPLEXITY_ONLY").as_deref() == Ok("1"),"perplexity":state.live.as_ref().is_some_and(|l| l.perplexity.is_some()),"capture_controls":false,"desktop":false,"desktop_diagnostics":false,"import_export":false,"native_file_dialog":false,"provider_view":false,"updater":false,"dev_mode":!stable,"service_worker":service_worker}})).into_response()
 }
 
 fn query_string(args: &Value, search: bool) -> Result<String, StatusCode> {
@@ -755,7 +756,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     // Live prompts need the capture hub and a configured browser sidecar.
     let live = match &capture_service {
-        Some((handle, _)) => live::Live::from_env(handle.capture_status().events())?.map(Arc::new),
+        Some((handle, _)) => {
+            live::Live::from_env(handle.capture_status().events())?.map(|mut live| {
+                if env::var("CHAT_HUB_PERPLEXITY").as_deref() == Ok("1") {
+                    live.perplexity = Some(perplexity::Capture::new(handle.observations.clone()));
+                }
+                Arc::new(live)
+            })
+        }
         None => None,
     };
     let api_token = random_secret()?;
@@ -786,6 +794,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/live/stream", get(live::stream))
         .route("/api/live/status", get(live::status))
         .route("/api/live/prompt", post(live::prompt))
+        .route("/api/live/perplexity", post(perplexity::submit))
+        .route("/api/live/perplexity/session", post(perplexity::session))
+        .route("/api/live/perplexity/:job", get(perplexity::progress))
         .merge(api)
         .fallback_service(static_files)
         .layer(middleware::from_fn_with_state(

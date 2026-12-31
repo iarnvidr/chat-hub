@@ -52,6 +52,15 @@ export function httpBridge({ fetchImpl = globalThis.fetch, base = '' } = {}) {
     },
     capabilities() { return request('/api/capabilities'); },
     liveStatus() { return request('/api/live/status'); },
+    perplexitySession(action, value = '') {
+      return request('/api/live/perplexity/session', {
+        method:'POST', redirect:'error', body:JSON.stringify({action, value}),
+      });
+    },
+    startPerplexity(slug, text) {
+      return request('/api/live/perplexity', {method:'POST', body:JSON.stringify({slug, text})});
+    },
+    perplexityProgress(job) { return request('/api/live/perplexity/' + encodeURIComponent(job)); },
     sendPrompt(conversationId, text) {
       return request('/api/live/prompt', { method: 'POST', body: JSON.stringify({ conversation_id: conversationId, text }) });
     },
