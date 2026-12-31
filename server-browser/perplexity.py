@@ -72,6 +72,7 @@ async def rendered(page, selectors):
 
 class PerplexityBrowser(HeadlessBrowser):
     library_page = None
+    library_contexts = None
 
     async def history(self, body):
         from history import catalog, transcript
@@ -83,6 +84,7 @@ class PerplexityBrowser(HeadlessBrowser):
         if not page or page.is_closed():
             page = self.library_page = await self.context.new_page()
         if body == {"order": "newest", "offset": 0}:
+            self.library_contexts = {}
             await page.goto(HOME, wait_until="domcontentloaded", timeout=25000)
             for _ in range(24):
                 if await sign_in_control(page).is_visible():
@@ -95,11 +97,11 @@ class PerplexityBrowser(HeadlessBrowser):
         if not page.url.startswith(HOME) or await sign_in_control(page).is_visible():
             return {"state": "needs_sign_in"}
         if set(body) == {"slug"}:
-            return await transcript(page, body["slug"])
+            return await transcript(page, body["slug"], (self.library_contexts or {}).get(body["slug"]))
         order, offset = body.get("order"), body.get("offset")
         if order not in ("newest", "oldest", "pinned") or type(offset) is not int or offset < 0:
             raise ValueError("Invalid history request")
-        return await catalog(page, offset, order)
+        return await catalog(page, offset, order, self.library_contexts)
 
     async def _route(self, route, request):
         if allowed(request.url, request.resource_type, request.is_navigation_request()):
@@ -186,7 +188,7 @@ class PerplexityBrowser(HeadlessBrowser):
         structured = None
         if slug:
             try:
-                structured = await transcript(page, slug)
+                structured = await transcript(page, slug, (self.library_contexts or {}).get(slug))
             except Exception:
                 # Some web versions expose only the rendered conversation.
                 if len(await rendered(page, QUESTIONS)) != len(before):
@@ -210,7 +212,7 @@ class PerplexityBrowser(HeadlessBrowser):
             replies = await rendered(page, ANSWERS)
             if not replies or not replies[-1] or (text is not None and replies == before):
                 continue
-            if len(replies) > 256 or sum(map(len, replies)) > 500_000:
+            if len(replies) > 256 or sum(map(len, replies)) > 2_000_000:
                 raise ValueError("Thread too large")
             if previous != replies:
                 previous, changed = replies, time.monotonic()
@@ -223,12 +225,13 @@ class PerplexityBrowser(HeadlessBrowser):
             if slug and slug != source:
                 raise ValueError("Wrong thread")
             try:
-                saved = await transcript(page, source)
+                saved = await transcript(page, source, (self.library_contexts or {}).get(source))
             except Exception:
                 saved = None
             if saved:
                 prior = len(structured["turns"]) if structured else (len(before) if slug else 0)
-                if text and (len(saved["turns"]) != prior + 1 or saved["turns"][-1][0].split() != text.split()):
+                if text and (len(saved["turns"]) != prior + 1 or not saved["turns"][-1][1]
+                             or saved["turns"][-1][0].split() != text.split()):
                     changed = time.monotonic()
                     continue
                 return saved

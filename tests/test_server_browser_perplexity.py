@@ -26,9 +26,11 @@ class Library(unittest.IsolatedAsyncioTestCase):
                         read_write_token="never forward", blocks=[
                             dict(intended_usage="ask_text_0_markdown", markdown_block=dict(answer="section")),
                             dict(intended_usage="ask_text", markdown_block=dict(answer=f"Answer {n}"))])
-        self.pages = [dict(entries=[entry(2)], has_next_page=True), dict(entries=[entry(1)])]
+        self.pages = [dict(entries=[entry(2)], has_next_page=True, next_cursor="a+b/c="),
+                      dict(entries=[entry(1)])]
         result = await transcript(self, "thread")
-        self.assertIn("offset=1&", self.calls[-1][0])
+        self.assertTrue(self.calls[-1][0].endswith("&cursor=a%2Bb%2Fc%3D"))
+        self.assertNotIn("offset=", self.calls[-1][0])
         self.assertEqual(result["turns"], [("Query 1", "Answer 1"), ("Query 2", "Answer 2")])
         self.assertNotIn("never forward", json.dumps(result))
         self.pages = [dict(entries=[entry(1), entry(1)])]
@@ -37,6 +39,34 @@ class Library(unittest.IsolatedAsyncioTestCase):
         self.pages = [dict(entries=[entry(1)])]
         with self.assertRaises(ValueError):
             await transcript(self, "different")
+
+    async def test_old_slug_needs_the_library_identity_and_distinct_pages(self):
+        self.calls = []
+        entry = dict(backend_uuid="id", thread_url_slug="old", context_uuid="stable",
+                     query_str="A question", blocks=[], status="FAILED")
+        self.pages = [dict(entries=[entry])]
+        with self.assertRaises(ValueError):
+            await transcript(self, "new", "another")
+        self.pages = [dict(entries=[entry])]
+        result = await transcript(self, "new", "stable")
+        self.assertEqual(result["slug"], "new")
+        self.assertEqual(result["turns"], [("A question", None)])
+        self.pages = [dict(entries=[entry], has_next_page=True)]
+        with self.assertRaisesRegex(ValueError, "cursor"):
+            await transcript(self, "new", "stable")
+        self.pages = [dict(entries=[dict(entry, status="PENDING")])]
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            await transcript(self, "new", "stable")
+
+    async def test_long_transcript_uses_bounded_utf8_size(self):
+        self.calls = []
+        def thread_page(text):
+            return dict(entries=[dict(backend_uuid="id", thread_url_slug="large", query_str="Q",
+                                      blocks=[dict(intended_usage="ask_text", markdown_block=dict(answer=text))])])
+        self.pages = [thread_page("é" * 550_000), thread_page("é" * 1_000_000)]
+        self.assertEqual(len((await transcript(self, "large"))["turns"][0][1]), 550_000)
+        with self.assertRaisesRegex(ValueError, "too large"):
+            await transcript(self, "large")
 
     async def test_private_catalog_and_origin(self):
         self.calls = []
