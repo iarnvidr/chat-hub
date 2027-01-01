@@ -82,13 +82,21 @@ pub async fn session(
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     };
     let result: Value = serde_json::from_slice(&reply).map_err(|_| StatusCode::BAD_GATEWAY)?;
-    let name = match result["state"].as_str() {
-        Some(
-            s @ ("connected" | "needs_sign_in" | "code" | "approval" | "federated" | "retry_code"
-            | "invalid" | "busy" | "cooldown"),
-        ) => s,
-        _ => "unavailable",
-    };
+    let allowed = [
+        "connected",
+        "needs_sign_in",
+        "code",
+        "approval",
+        "federated",
+        "retry_code",
+        "invalid",
+        "busy",
+        "cooldown",
+    ];
+    let name = result["state"]
+        .as_str()
+        .filter(|s| allowed.contains(s))
+        .unwrap_or("unavailable");
     if name == "connected" && lib.progress.lock().await.state == "needs_sign_in" {
         lib.wake.notify_one();
     }
