@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server-browser"))
 from main import status_server
-from perplexity import HOME, PerplexityJobs, allowed, target, thread
+from perplexity import HOME, PerplexityBrowser, PerplexityJobs, allowed, matches_reply, target, thread
 from history import catalog, transcript
 
 
@@ -17,6 +17,55 @@ class Library(unittest.IsolatedAsyncioTestCase):
     async def evaluate(self, script, args):
         self.calls.append(args)
         return [200, self.pages.pop(0)]
+
+    def test_followup_must_match_thread_turn_count_and_prompt(self):
+        data = {"slug": "thread", "turns": [("first", "a"), ("next", "b")]}
+        self.assertTrue(matches_reply(data, "thread", 1, " next "))
+        self.assertFalse(matches_reply(data, "another", 1, "next"))
+        self.assertFalse(matches_reply(data, "thread", 2, "next"))
+        self.assertFalse(matches_reply(data, "thread", 1, "different"))
+        data["turns"][-1] = ("next", None)
+        self.assertFalse(matches_reply(data, "thread", 1, "next"))
+
+    async def test_saved_reply_wins_even_if_the_page_never_finishes_rendering(self):
+        from unittest.mock import patch
+        cancelled = asyncio.Event()
+
+        class StalePage(PerplexityBrowser):
+            async def _observe(self, page, text, before, update):
+                try:
+                    update({"state": "streaming", "answer": "rendered fragment"})
+                    await asyncio.Event().wait()
+                finally:
+                    cancelled.set()
+
+        page = self
+        page.url = HOME + "session/thread"
+        self.calls = []
+        def entry(n, status, reply):
+            return dict(backend_uuid=str(n), thread_url_slug="thread", status=status,
+                        query_str=f"Query {n}", blocks=[dict(intended_usage="ask_text",
+                                                           markdown_block=dict(answer=reply))])
+        first = entry(1, "COMPLETED", "prior")
+        self.pages = [dict(entries=[first]),
+                      dict(entries=[first, entry(2, "PENDING", "partial")]),
+                      dict(entries=[first, entry(2, "COMPLETED", "full answer")])]
+        import tempfile
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        browser = StalePage(Path(root.name), 9)
+        updates = []
+        wait = asyncio.wait
+        async def fast_wait(tasks, timeout):
+            return await wait(tasks, timeout=.01)
+        with patch("perplexity.asyncio.wait", fast_wait):
+            result = await asyncio.wait_for(browser._receive(page, "thread", "Query 2", ["prior"],
+                                            {"turns":[("Query 1", "prior")]}, updates.append), 2)
+        self.assertTrue(cancelled.is_set())
+        self.assertEqual(len(self.calls), 3)
+        self.assertTrue(all(body is None for path, body in self.calls))
+        self.assertEqual(result["turns"][-1], ("Query 2", "full answer"))
+        self.assertEqual([u["answer"] for u in updates], ["rendered fragment", "partial"])
 
     async def test_history_keeps_only_the_transcript_in_chronological_order(self):
         self.calls = []

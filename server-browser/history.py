@@ -114,6 +114,7 @@ async def transcript(page, slug, context=None):
         raise ValueError("Thread too large")
     times = [timestamp(e.get("entry_created_datetime")) for e in entries]
     return {"state": "done", "slug": slug, "turns": turns, "times": times,
+            "reply_complete": entries[-1].get("status") == "COMPLETED",
             "updated": timestamp(entries[-1].get("entry_updated_datetime")) or times[-1],
             "title": entries[0].get("thread_title")}
 
