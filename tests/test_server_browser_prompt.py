@@ -250,6 +250,14 @@ class PromptServerTests(unittest.IsolatedAsyncioTestCase):
         self.collector.state = "needs_sign_in"
         self.assertEqual((await self.call("GET", "/status"))[1]["live"], "needs_sign_in")
 
+    async def test_escaped_prompt_within_text_cap_is_accepted(self):
+        text = '"' * 25_000
+        status, body = await self.call("POST", "/prompt", {"conversation_id": None, "text": text})
+        self.assertEqual((status, body["accepted"]), (202, True))
+        self.sender.gate.set()
+        await self.prompts.task
+        self.assertEqual(self.sender.calls, [(None, text)])
+
     async def test_length_cap_and_validation(self):
         big = {"conversation_id": None, "text": "x" * (MAX_PROMPT_BYTES + 1)}
         self.assertEqual((await self.call("POST", "/prompt", big))[0], 400)
