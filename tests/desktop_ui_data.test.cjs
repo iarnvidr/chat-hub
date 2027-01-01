@@ -23,3 +23,13 @@ test('search grouping keeps saved sources and null versus string null distinct',
 test('import cancellation uses official fixture wrapper shape',()=>{const r=apiFixture('import-cancelled.json');assert.deepEqual(Object.keys(r),['cancelled','result']);assert.equal(r.cancelled,true);assert.equal(r.result,null);});
 test('official import receipt preserves truncation and error fields',()=>{const r=apiFixture('import-result.json');assert.equal(r.errors[0].code,'invalid_conversation');assert.equal(r.errors_truncated,false);});
 test('actual app uses normative search normalization and safe allowlisted errors',()=>{const app=fs.readFileSync(require.resolve('../desktop-ui/app.js'),'utf8');assert.match(app,/normalizeSearch/);assert.match(app,/safeError/);assert.doesNotMatch(app,/Could not load conversations: \$\{s\}/);});
+test('provider session requests include the CSRF header', async () => {
+  const headers = [];
+  const bridge = httpBridge({fetchImpl:async (url, opts) => {
+    headers.push(opts.headers['X-CSRF-Token']);
+    return {ok:true, status:200, json:async () => ({state:'needs_sign_in'})};
+  }});
+  await bridge.chatgptSession('check');
+  await bridge.perplexitySession('check');
+  assert.deepEqual(headers,['synthetic-csrf','synthetic-csrf']);
+});

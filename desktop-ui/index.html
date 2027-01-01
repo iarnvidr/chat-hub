@@ -132,16 +132,17 @@
         <div class="settings-body">
           <section class="settings-section" id="chatgpt-settings" data-capability="chatgpt" hidden>
             <h2>ChatGPT</h2>
-            <p id="chatgpt-status" role="status">Check the server connection before sending.</p>
+            <p id="chatgpt-status" role="status" aria-live="polite">Checking ChatGPT…</p>
             <button type="button" id="chatgpt-check">Check connection</button>
             <form id="chatgpt-connect" hidden autocomplete="off">
-              <p>ChatHub uses your email to start a sign-in on ChatGPT in your private server browser. Continue only if OpenAI offers email verification or app approval. Never enter a Google password or Google code here.</p>
+              <p>Sign in on the ChatHub server using OpenAI email verification or app approval. Never enter Google credentials or a Google code here.</p>
               <label id="chatgpt-label" for="chatgpt-input">ChatGPT email</label>
-              <input id="chatgpt-input" type="email" autocomplete="off" maxlength="254" required>
+              <input id="chatgpt-input" type="email" autocomplete="email" aria-describedby="chatgpt-status" maxlength="254" required>
               <button type="submit" class="primary">Continue with email</button>
             </form>
+            <button type="button" id="chatgpt-restart" hidden>Start over</button>
             <p id="chatgpt-history" role="status">Checking your ChatGPT library…</p>
-            <button type="button" id="chatgpt-sync">Sync history</button>
+            <button type="button" id="chatgpt-sync" hidden>Sync history</button>
           </section>
           <section class="settings-section" id="perplexity-settings" data-capability="perplexity" hidden>
             <h2>Perplexity</h2>

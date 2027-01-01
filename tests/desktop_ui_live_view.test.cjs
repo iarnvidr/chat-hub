@@ -167,3 +167,49 @@ test('the web bridge sends prompts as CSRF-protected same-origin POSTs and reads
   assert.equal(calls[3].url, '/api/live/perplexity/abc');
   assert.equal(calls[3].options.cache, 'no-store');
 });
+test('ChatGPT sign-in keeps the email form usable and offers a distinct verification step', async () => {
+  const {installChatGPTSettings} = await import('../desktop-ui/chatgpt-session.js');
+  const fields = {};
+  const element = id => fields[id] ||= {
+    hidden:true, value:'', addEventListener(name,fn){ this[name] = fn; },
+    setAttribute(){}, focus(){}, querySelector(){return element('submit');},
+  };
+  const actions = [];
+  let state = 'needs_sign_in';
+  const win = Object.assign(element('window'), {ChatHub:{
+    capabilities:{chatgpt:true},
+    session:{
+      async chatgptSession(action){ actions.push(action); return {state}; },
+      async chatgptHistory(){ return {state:'complete',saved:0,discovered:0}; },
+    },
+  },dispatchEvent(){}});
+  installChatGPTSettings(win, {getElementById:element});
+  const flush = () => new Promise(resolve => setTimeout(resolve,0));
+  win['chat-hub:workspace-settings']({detail:{open:true}});
+  await flush();
+  const form = element('chatgpt-connect'), input = element('chatgpt-input');
+  const submit = () => form.submit({preventDefault(){}});
+  assert.equal(form.hidden,false);
+  assert.equal(element('chatgpt-sync').hidden,true);
+  input.value = 'owner@example.test';
+  state = 'email_failed';
+  submit();
+  assert.match(element('submit').textContent,/Requesting/);
+  submit();
+  await flush();
+  assert.equal(form.hidden,false);
+  assert.equal(input.value,'owner@example.test');
+  state = 'code';
+  submit();
+  await flush();
+  assert.equal(input.value,'');
+  assert.equal(input.inputMode,'numeric');
+  input.value = '123456';
+  state = 'connected';
+  submit();
+  await flush();
+  assert.deepEqual(actions,['check','email','email','code']);
+  assert.equal(input.value,'');
+  assert.equal(form.hidden,true);
+  assert.equal(element('chatgpt-sync').hidden,false);
+});

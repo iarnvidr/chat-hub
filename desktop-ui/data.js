@@ -30,7 +30,7 @@ export function httpBridge({ fetchImpl = globalThis.fetch, base = '' } = {}) {
       credentials: 'same-origin',
       cache: 'no-store',
       ...options,
-      headers: { Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(mutating && !path.endsWith('/session') ? { 'X-CSRF-Token': csrfToken() } : {}), ...(options.headers || {}) },
+      headers: { Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(mutating && path !== '/api/session' ? { 'X-CSRF-Token': csrfToken() } : {}), ...(options.headers || {}) },
     });
     let body = null;
     if (response.status !== 204) {
@@ -52,9 +52,9 @@ export function httpBridge({ fetchImpl = globalThis.fetch, base = '' } = {}) {
     },
     capabilities() { return request('/api/capabilities'); },
     liveStatus() { return request('/api/live/status'); },
-    chatgptSession(action, value = '') {
+    chatgptSession(action, value = '', signal) {
       return request('/api/live/chatgpt/session', {
-        method:'POST', redirect:'error', body:JSON.stringify({action, value}),
+        method:'POST', redirect:'error', signal, body:JSON.stringify({action, value}),
       });
     },
     chatgptHistory(refresh = false) {

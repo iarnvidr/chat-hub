@@ -2,7 +2,7 @@ import asyncio
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server-browser"))
 from chatgpt_library import ChatGPTLibrary, Inventory, revision
@@ -64,6 +64,54 @@ class History(unittest.IsolatedAsyncioTestCase):
                      {"action": "check", "value": "test"}, {"action": "email", "value": "bad"}):
             self.assertEqual(await auth.connect(body), "invalid")
         auth.step.assert_not_awaited()
+
+    async def test_email_failure_states_and_redirect(self):
+        auth = ChatGPTSession(Mock(), self.collector)
+        body = {"action": "email", "value": "owner@example.test"}
+        auth.step = AsyncMock(side_effect=TimeoutError())
+        self.assertEqual(await auth.connect(body), "email_failed")
+
+        async def redirect(*args):
+            auth.navigation(Mock(url="https://accounts.google.com/"))
+            raise RuntimeError()
+
+        auth.step = redirect
+        self.assertEqual(await auth.connect(body), "federated")
+
+    async def test_email_option_can_load_after_password_field(self):
+        from chatgpt_session import APP, LOGIN_BUTTON, VERIFY
+        page = Mock(url="https://chatgpt.com/")
+        page.goto = AsyncMock()
+        page.close = AsyncMock()
+        page.is_closed.return_value = False
+        controls = Mock()
+        controls.first = controls.last = controls
+        controls.fill = controls.wait_for = AsyncMock()
+        controls.count = AsyncMock(return_value=0)
+        controls.is_visible = AsyncMock(return_value=False)
+        controls.click = AsyncMock()
+        page.locator.side_effect = lambda selector: Mock(count=AsyncMock(return_value=int(
+            selector == LOGIN_BUTTON or 'type="password"' in selector or
+            (selector == VERIFY and page.url.endswith('/email-verification')))),
+            first=controls)
+        submit = Mock()
+        submit.last.click = AsyncMock(side_effect=lambda **kw: setattr(
+            page, "url", "https://auth.openai.com/log-in/password"))
+        page.get_by_role.side_effect = lambda role, name, **kw: submit if name == 'Continue' else controls
+        option = Mock()
+        option.first.is_visible = AsyncMock(side_effect=[False, True])
+        option.first.click = AsyncMock(side_effect=lambda **kw: setattr(
+            page, "url", "https://auth.openai.com/email-verification"))
+        page.get_by_text.side_effect = lambda pattern: controls if pattern is APP else option
+        browser = Mock()
+        browser.context.new_page = AsyncMock(return_value=page)
+        auth = ChatGPTSession(browser, self.collector)
+        with patch('chatgpt_session.asyncio.sleep', new=AsyncMock()):
+            result = await auth.connect({"action":"email", "value":"owner@example.test"})
+            self.assertEqual(result, "code")
+            self.assertEqual(await auth.connect({"action":"check"}), "code")
+        option.first.click.assert_awaited_once()
+        await auth.close()
 
     async def test_history_control_requires_secret(self):
         server = await status_server(self.collector, "127.0.0.1", 0, secret="synthetic-secret", chatgpt=self.library)
