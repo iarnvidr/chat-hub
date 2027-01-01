@@ -16,10 +16,27 @@ class PolicyTests(unittest.TestCase):
                 navigation_url(url)
             self.assertFalse(request_allowed(url, "document", True), url)
 
+    def test_verification_document_only_embedded_by_provider(self):
+        frame = "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/example"
+        origin = "https://auth.openai.com/oauth/authorize"
+        self.assertTrue(request_allowed(frame, "document", True, parent_url=origin))
+        self.assertFalse(request_allowed(frame, "document", True))
+        with self.assertRaises(ValueError):
+            navigation_url(frame)
+        for parent in ("https://auth.openai.com.bad.test/", "http://chatgpt.com/",
+                       "https://user@chatgpt.com/", "about:blank", "https://example.test/"):
+            self.assertFalse(request_allowed(frame, "document", True, parent_url=parent))
+        for url in (frame.replace(".com/", ".com.example/"), frame.replace("https:", "http:"),
+                    "https://challenges.cloudflare.com/other"):
+            self.assertFalse(request_allowed(url, "document", True, parent_url=origin))
+
     def test_subresources_and_media(self):
         self.assertTrue(request_allowed("https://chatgpt.com/backend-api/me", "fetch", False))
         self.assertTrue(request_allowed("https://cdn.oaistatic.com/a.js", "script", False))
         self.assertTrue(request_allowed("https://challenges.cloudflare.com/x", "script", False))
+        helper = "https://brunhild.challenges.cloudflare.com/x"
+        self.assertTrue(request_allowed(helper, "fetch", False))
+        self.assertFalse(request_allowed(helper, "document", True, parent_url="https://auth.openai.com/"))
         self.assertFalse(request_allowed("https://cloudflare.com/x", "script", False))
         self.assertFalse(request_allowed("https://tracker.example.test/p.gif", "image", False))
         self.assertFalse(request_allowed("https://files.oaiusercontent.com/a.mp4", "fetch", False))

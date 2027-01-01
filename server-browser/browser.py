@@ -77,7 +77,17 @@ class HeadlessBrowser:
             raise
 
     async def _route(self, route, request) -> None:
-        if request_allowed(request.url, request.resource_type, request.is_navigation_request()):
+        navigation = request.is_navigation_request()
+        parent_url = None
+        if navigation and request.url.startswith("https://challenges.cloudflare.com/"):
+            try:
+                parent = request.frame.parent_frame
+                if parent is not None:
+                    parent_url = parent.url
+            except Exception:
+                # Some navigations precede their frame. No parent means no exception.
+                pass
+        if request_allowed(request.url, request.resource_type, navigation, parent_url=parent_url):
             await route.continue_()
         else:
             await route.abort("blockedbyclient")

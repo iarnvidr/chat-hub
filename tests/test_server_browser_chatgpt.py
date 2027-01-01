@@ -78,6 +78,26 @@ class History(unittest.IsolatedAsyncioTestCase):
         auth.step = redirect
         self.assertEqual(await auth.connect(body), "federated")
 
+    async def test_verification_can_finish_on_the_original_page(self):
+        from chatgpt_session import VERIFICATION, VERIFY
+        import time
+        auth = ChatGPTSession(Mock(), self.collector)
+        auth.last = time.monotonic()
+        auth.pending = True
+        page = auth.page = Mock(url="https://auth.openai.com/oauth/authorize")
+        page.is_closed.return_value = False
+        page.close = AsyncMock()
+        page.get_by_text.return_value.first.is_visible = AsyncMock(return_value=False)
+        page.locator.side_effect = lambda selector: Mock(count=AsyncMock(return_value=int(
+            selector == (VERIFICATION if page.url.endswith('/authorize') else VERIFY))))
+        with patch('chatgpt_session.asyncio.sleep', new=AsyncMock()):
+            self.assertEqual(await auth.connect({"action":"check"}), "challenge")
+            page.close.assert_not_awaited()
+            page.url = "https://auth.openai.com/email-verification"
+            self.assertEqual(await auth.connect({"action":"check"}), "code")
+        auth.browser.context.new_page.assert_not_called()
+        await auth.close()
+
     async def test_email_option_can_load_after_password_field(self):
         from chatgpt_session import APP, LOGIN_BUTTON, VERIFY
         page = Mock(url="https://chatgpt.com/")

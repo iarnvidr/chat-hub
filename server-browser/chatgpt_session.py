@@ -17,6 +17,7 @@ APP = re.compile(r"check your chatgpt app|approve.*in the chatgpt app|check your
 EMAIL_OPTION = re.compile(
     r"^(email me a code|log in with a one-time code|send (?:me )?a one-time code|"
     r"use a one-time code|send code via email|continue with a one-time code)$", re.I)
+VERIFICATION = 'iframe[src^="https://challenges.cloudflare.com/"]:visible, #challenge-running:visible'
 
 
 def openai_login(url):
@@ -70,7 +71,7 @@ class ChatGPTSession:
             result = await asyncio.wait_for(self.step(action, value), 45)
             if result == "connected":
                 self.collector.state = "idle"
-            if result not in ("code", "retry_code", "approval"):
+            if result not in ("code", "retry_code", "approval", "challenge"):
                 await self.close()
             return result
         except Exception:
@@ -129,6 +130,7 @@ class ChatGPTSession:
                 await button.first.click(timeout=4000)
         requested = False
         password_checks = 0
+        verifying = False
         for _ in range(36):
             await asyncio.sleep(.5)
             if self.external:
@@ -137,8 +139,13 @@ class ChatGPTSession:
                 return "connected"
             if not openai_login(page.url):
                 continue
-            if await page.locator('iframe[src*="challenges.cloudflare.com"]:visible').count():
-                return "challenge"
+            # Give the provider's embedded verification time to finish. Never
+            # interact with the verification control or treat it as an email prompt.
+            verifying = bool(await page.locator(VERIFICATION).count())
+            if verifying:
+                if action == "check":
+                    break
+                continue
             if await page.get_by_text(APP).first.is_visible():
                 self.pending = True
                 return "approval"
@@ -157,6 +164,11 @@ class ChatGPTSession:
                         return "password"
                 else:
                     password_checks = 0
+        if verifying:
+            # Keep the original sign-in page so a status check can observe a
+            # delayed transition without submitting the user's address again.
+            self.pending = True
+            return "challenge"
         if action == "code" and self.attempts < 3 and email_verification(page.url) and await page.locator(VERIFY).count():
             return "retry_code"
         return "unconfirmed" if action == "email" else "unavailable"
