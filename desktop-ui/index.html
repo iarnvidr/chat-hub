@@ -91,6 +91,7 @@
               <button type="button" id="live-jump" hidden>Latest ↓</button>
             </div>
             <button type="button" id="connect-perplexity" hidden>Connect Perplexity</button>
+            <button type="button" id="chatgpt-open-settings" hidden>Connect ChatGPT</button>
             <form id="live-composer">
               <label for="live-text" id="live-target">New chat</label>
               <div id="live-provider" role="group" aria-label="Provider and action" hidden>
@@ -129,6 +130,19 @@
       <main id="settings-page" tabindex="-1" hidden aria-labelledby="settings-title">
         <header class="settings-header"><button id="settings-back" type="button">← Back to chat</button><h1 id="settings-title">Settings</h1></header>
         <div class="settings-body">
+          <section class="settings-section" id="chatgpt-settings" data-capability="chatgpt" hidden>
+            <h2>ChatGPT</h2>
+            <p id="chatgpt-status" role="status">Check the server connection before sending.</p>
+            <button type="button" id="chatgpt-check">Check connection</button>
+            <form id="chatgpt-connect" hidden autocomplete="off">
+              <p>ChatHub uses your email to start a sign-in on ChatGPT in your private server browser. Continue only if OpenAI offers email verification or app approval. Never enter a Google password or Google code here.</p>
+              <label id="chatgpt-label" for="chatgpt-input">ChatGPT email</label>
+              <input id="chatgpt-input" type="email" autocomplete="off" maxlength="254" required>
+              <button type="submit" class="primary">Continue with email</button>
+            </form>
+            <p id="chatgpt-history" role="status">Checking your ChatGPT library…</p>
+            <button type="button" id="chatgpt-sync">Sync history</button>
+          </section>
           <section class="settings-section" id="perplexity-settings" data-capability="perplexity" hidden>
             <h2>Perplexity</h2>
             <p id="perplexity-status" role="status">Check the server browser before starting a conversation.</p>
@@ -164,6 +178,7 @@
   <script type="module" src="./app.js"></script>
   <script type="module" src="./web-install.js"></script>
   <script type="module" src="./perplexity-session.js"></script>
+  <script type="module" src="./chatgpt-session.js"></script>
   <script type="module" src="./auth.js"></script>
   <script type="module" src="./restore.js"></script>
   <script type="module" src="./capture-status.js"></script>

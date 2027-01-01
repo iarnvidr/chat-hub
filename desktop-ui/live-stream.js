@@ -86,7 +86,7 @@ export function reduceLive(state, action) {
 
 // One line for the status area; the sign-in instruction is deliberately plain text.
 export function statusLine(state) {
-  if (state.service === 'needs_sign_in') return 'ChatGPT needs a sign-in. Sign in with the local helper on the server, then try again.';
+  if (state.service === 'needs_sign_in') return 'ChatGPT is signed out on the server. Check ChatGPT in Settings.';
   if (state.service === 'offline') return 'The browser service is offline. Saved chats still work.';
   switch (state.phase) {
     case 'sending': return 'Sending…';

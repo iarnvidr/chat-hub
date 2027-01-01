@@ -52,6 +52,14 @@ export function httpBridge({ fetchImpl = globalThis.fetch, base = '' } = {}) {
     },
     capabilities() { return request('/api/capabilities'); },
     liveStatus() { return request('/api/live/status'); },
+    chatgptSession(action, value = '') {
+      return request('/api/live/chatgpt/session', {
+        method:'POST', redirect:'error', body:JSON.stringify({action, value}),
+      });
+    },
+    chatgptHistory(refresh = false) {
+      return request('/api/live/chatgpt/history', refresh ? {method:'POST', body:'{}'} : {});
+    },
     perplexitySession(action, value = '') {
       return request('/api/live/perplexity/session', {
         method:'POST', redirect:'error', body:JSON.stringify({action, value}),

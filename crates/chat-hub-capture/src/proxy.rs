@@ -592,7 +592,15 @@ async fn client(mut s: TcpStream, context: ClientContext) -> std::io::Result<()>
                 let sender = sender.clone();
                 let lane = lane.clone();
                 async move {
-                    let (parts, body) = req.into_parts();
+                    let (mut parts, body) = req.into_parts();
+                    // The dedicated server browser needs a decodable snapshot
+                    // and uncompressed SSE. Negotiate before the upstream request.
+                    if std::env::var("CHAT_HUB_CHATGPT").as_deref() == Ok("1")
+                        && (create_chat_request || (parts.method == hyper::Method::GET
+                            && parts.uri.path().starts_with("/backend-api/conversation/")))
+                    {
+                        parts.headers.insert(hyper::header::ACCEPT_ENCODING, hyper::header::HeaderValue::from_static("identity"));
+                    }
                     let body = TeeRequestBody::new(body, request_capture).boxed_unsync();
                     let upstream_req = Request::from_parts(parts, body);
                     let result = sender.lock().await.send_request(upstream_req).await;

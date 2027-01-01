@@ -24,6 +24,8 @@ from policy import prompt_target_url, prompt_text_ok
 from prompts import PromptJobs
 from perplexity import PerplexityBrowser, PerplexityJobs, target
 from compose_options import parse_options
+from chatgpt_library import ChatGPTLibrary
+from chatgpt_session import ChatGPTSession
 
 
 def loopback_addr(value: str) -> tuple[str, int]:
@@ -53,13 +55,15 @@ def authorized(header: str, secret: str) -> bool:
 
 async def status_server(collector: Collector, host: str, port: int,
                         prompts: PromptJobs | None = None, secret: str | None = None,
-                        perplexity: PerplexityJobs | None = None):
+                        perplexity: PerplexityJobs | None = None, chatgpt: ChatGPTLibrary | None = None):
     """Loopback control surface.
 
     GET /status: metadata only (state, last sweep, counters, live state), never chat content.
     POST /prompt: bearer secret required; {conversation_id|null, text}. The text is
     handed to the browser job and never logged, echoed or reported by /status.
     """
+    session = ChatGPTSession(chatgpt.browser, collector) if chatgpt else None
+
     def status() -> dict:
         body = collector.status()
         if prompts:
@@ -83,6 +87,26 @@ async def status_server(collector: Collector, host: str, port: int,
                 headers[name.strip().lower()] = value.strip()
             if line[:2] == ["GET", "/status"]:
                 reply("200 OK", status())
+            elif chatgpt and secret and line[:2] in (["POST", "/chatgpt/history"], ["POST", "/chatgpt/session"]):
+                if not authorized(headers.get("authorization", ""), secret):
+                    reply("401 Unauthorized", {})
+                else:
+                    try:
+                        size = int(headers.get("content-length", "0"))
+                        if not 0 < size <= 1024:
+                            raise ValueError()
+                        data = json.loads(await asyncio.wait_for(reader.readexactly(size), 5))
+                        if not isinstance(data, dict):
+                            raise ValueError()
+                        if line[1] == "/chatgpt/session":
+                            result = {"state": await session.connect(data)}
+                        else:
+                            result = await asyncio.wait_for(chatgpt.command(data), 48)
+                        reply("200 OK", result)
+                    except (ValueError, KeyError, TypeError):
+                        reply("400 Bad Request", {})
+                    except Exception:
+                        reply("503 Service Unavailable", {})
             elif perplexity and secret and len(line) >= 2 and line[1].startswith("/perplexity/"):
                 await perplexity_request(reader, reply, headers, line[0], line[1].removeprefix("/perplexity/"))
             elif line[:2] == ["POST", "/prompt"] and prompts and secret:
@@ -183,26 +207,36 @@ async def main() -> int:
     prompts = PromptJobs(browser)
     perplexity = None
     if os.environ.get("CHAT_HUB_PERPLEXITY") == "1":
-        perplexity = PerplexityJobs(PerplexityBrowser(browser.root / "perplexity", proxy_port))
+        root = Path(os.environ.get("CHAT_HUB_PERPLEXITY_ROOT", browser.root / "perplexity"))
+        perplexity = PerplexityJobs(PerplexityBrowser(root, proxy_port))
     if only and not perplexity:
         raise ValueError("Perplexity browser is not configured")
     secret = load_secret(os.environ.get("CHAT_HUB_BROWSER_SECRET_FILE"))
     if only and not secret:
         raise ValueError("Missing browser control secret")
+    chatgpt = None
+    if not only and os.environ.get("CHAT_HUB_CHATGPT") == "1":
+        if not secret:
+            raise ValueError("Missing browser control secret")
+        chatgpt = ChatGPTLibrary(browser, collector)
     server = await status_server(collector, status_host, status_port, None if only else prompts,
-                                 secret, perplexity)
+                                 secret, perplexity, chatgpt)
     stop = asyncio.Event()
     for name in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(name, stop.set)
     try:
-        if only:
+        if perplexity:
             await perplexity.browser.start()
+        if only:
             collector.state = "idle"
         else:
             await browser.start()
-            collector.start()
+            if not chatgpt:
+                collector.start()
         await stop.wait()
     finally:
+        if chatgpt:
+            await chatgpt.stop()
         await collector.stop()
         await prompts.stop()
         if perplexity:

@@ -11,8 +11,8 @@ history current.
 
 No screencast, canvas, frame or input gateway, KasmVNC, iframe, CDP port or
 script-evaluation surface. No sign-in happens inside a viewable browser, and no
-PAC file or CA is installed on the owner's devices. The ChatGPT profile must be
-provisioned separately. Perplexity has a dedicated email sign-in flow below.
+PAC file or CA is installed on the owner's devices. The two providers have
+separate persistent browser profiles and connection controls in Settings.
 
 ## Prompt flow and live view
 
@@ -84,6 +84,28 @@ The operator deploys these; this repository does not.
 | `CHAT_HUB_SWEEP_INTERVAL_SECONDS` | browser | base sweep interval (jittered +/-20%), default 1800 |
 | `CHAT_HUB_PERPLEXITY` | both | `1` enables the optional Perplexity web profile and composer. Default off. |
 | `CHAT_HUB_PERPLEXITY_ONLY` | both | `1` disables the ChatGPT sweep and prompt path. Requires the Perplexity flag. |
+| `CHAT_HUB_CHATGPT` | both | `1` selects managed discovery and server sign-in for ChatGPT. Leave Perplexity-only mode off. |
+| `CHAT_HUB_PUBLIC_CA_DIR` | web | Optional directory for a public-only copy of ca.pem. Mount it read-only as the browser's CA directory. |
+| `CHAT_HUB_PERPLEXITY_ROOT` | browser | Preserve an existing Perplexity profile when moving ChatGPT to its own volume. |
+
+### ChatGPT web account
+
+Open Settings → ChatGPT and check the connection. When signed out, the
+owner can request OpenAI email verification if offered. Complete any app
+approval in the ChatGPT app. The email form cannot complete a password,
+Google, enterprise SSO or third-party verification challenge. Never enter
+credentials from those services. A login that requires another method
+leaves the browser disconnected. Keep the profile dedicated to one account.
+
+The authenticated history endpoint reports the state and counts. POST requests a
+refresh with the same owner, origin and CSRF checks as sending a message. The
+background browser opens a separate tab and collects UUIDs and update times from
+ChatGPT's own lists, scrolling the sidebar and checking visible projects and
+the archive. ChatHub reuses nonempty ChatGPT imports and Paseo transcripts
+by provider UUID when the listing has no newer revision. It keeps the original
+provenance and only requests missing or changed conversations. Each new visit
+requires a committed detail observation before counting it as saved. If active or
+archived totals cannot be confirmed the status remains incomplete.
 
 ### Perplexity web account (experimental)
 
@@ -163,20 +185,18 @@ non-loopback addresses.
 
 The lane stores successful `GET /backend-api/conversation/<id>` JSON snapshots and
 `POST /backend-api/(f/)conversation` event streams. Conversation list responses are not stored.
-The sweep therefore reads the sidebar's `/c/<id>` links from the page and opens the most recent
-ones (10 per sweep) plus a backfill of up to 10 not yet visited in this process, by ordinary
-navigation; ChatGPT's own page then issues the detail GET that the proxy captures. It never calls
-the API itself. Visited IDs are held in memory only; a restart re-backfills, which the store
-deduplicates. Compressed responses are forwarded but reported as unsupported by capture.
+The browser navigates to conversation pages so ChatGPT issues its own detail requests.
+The managed proxy negotiates identity encoding for detail and generation traffic.
+Without managed discovery the legacy collector visits a limited number of sidebar links.
 
 ## States
 
 `starting`, `sweeping`, `idle`, `needs_sign_in` (login page or login button seen; the collector
 never signs in and retries on the next interval) and `error` (a sweep failed; the next interval
-retries). ChatGPT sign-in requires a profile seeded by the operator. The live
+retries). The live
 state reported to the PWA is `busy` while a prompt runs, `needs_sign_in` (also after a prompt found the
-login page), `error` (the last prompt failed) or `idle`. The PWA tells the owner to sign in with the local
-helper, which this repository does not provide yet.
+login page), `error` (the last prompt failed) or `idle`. Managed installations
+show the separate library sync status in Settings.
 
 ## Tests
 

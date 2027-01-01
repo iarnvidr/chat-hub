@@ -8,6 +8,14 @@ const live = (kind, messageId, delta = '', conversationId = null) =>
   ({type: 'live', event: {kind, messageId, delta, conversationId}});
 const run = (reduceLive, state, ...actions) => actions.reduce(reduceLive, state);
 
+test('ChatGPT sync distinguishes a confirmed cache from incomplete discovery', async () => {
+  const {historyMessage} = await import('../desktop-ui/chatgpt-session.js');
+  const counts = {discovered:21, saved:21, failed:0};
+  assert.match(historyMessage({...counts,state:'incomplete'}), /verify the entire library/);
+  assert.equal(historyMessage({...counts,state:'complete'}), '21 of 21 conversations saved.');
+  assert.match(historyMessage({state:'needs_sign_in'}), /signed out/);
+});
+
 test('new chat guidance previews the instruction and rejects invalid domains and files', async () => {
   const {instruction, fileProblem} = await import('../desktop-ui/compose-options.js');
   assert.equal(instruction('', 'ignored'), '');
@@ -75,7 +83,7 @@ test('resync, interrupted streams, busy, sign-in and offline states have distinc
   assert.equal(reduceLive(initialLive(), {type: 'rejected', code: 'busy'}).phase, 'busy');
   assert.match(statusLine(reduceLive(initialLive(), {type: 'rejected', code: 'busy'})), /busy/);
   const signIn = reduceLive(initialLive(), {type: 'status', state: 'needs_sign_in'});
-  assert.match(statusLine(signIn), /sign in with the local helper/i);
+  assert.match(statusLine(signIn), /signed out on the server/i);
   assert.match(statusLine(reduceLive(initialLive(), {type: 'status', state: 'offline'})), /offline/);
   assert.equal(reduceLive(initialLive(), {type: 'rejected', code: 'browser_unavailable'}).service, 'offline');
   assert.equal(rejectionCode({status: 409}), 'busy');

@@ -93,11 +93,12 @@ function render() {
     button.setAttribute('aria-pressed', String(button.value === provider));
   }
   $('chatgpt-handoff').hidden = !handoff();
+  $('chatgpt-open-settings').hidden = !window.ChatHub?.capabilities?.chatgpt || isPerplexity() || state.service !== 'needs_sign_in';
   options.show(mode === 'new' && !target && provider === 'perplexity');
   $('live-text').placeholder = save ? 'https://www.perplexity.ai/search/…' :
     isPerplexity() ? 'Message Perplexity…' : 'Message ChatGPT…';
   $('live-send').textContent = handoff() ? 'Copy & open ChatGPT' : save ? 'Save thread' : 'Send';
-  $('live-send').disabled = busy();
+  $('live-send').disabled = busy() || (!isPerplexity() && !handoff() && state.service === 'needs_sign_in');
   $('live-text').readOnly = busy();
   $('live-target').textContent = save ? 'Perplexity thread link' : target ? 'Continuing this chat' : 'New chat';
   if (!drawTimer) drawTimer = setTimeout(drawOutput, 120); // throttle markdown re-rendering
@@ -117,7 +118,11 @@ function reloadLibrary() {
 
 function dispatch(action) {
   if (isPerplexity()) return;
+  if (action.type === 'live' && (!mode || !busy())) return;
+  if (action.type === 'live' && target && action.event.conversationId && action.event.conversationId !== target) return;
   state = reduceLive(state, action);
+  if (!busy() && $('live-panel').classList.contains('in-flight')) endFeedback();
+  if (state.phase === 'done') $('live-text').value = '';
   // A new chat becomes a continuing one as soon as ChatGPT names it.
   if (mode === 'new' && !target && UUID.test(state.conversationId || '')) target = state.conversationId;
   render();
@@ -135,7 +140,7 @@ function openPanel(nextMode, nextTarget) {
   window.dispatchEvent(new Event('chat-hub:show-local'));
   document.body.classList.add('mobile-reader');
   options.reset();
-  provider = onlyPerplexity() || (nextTarget && current?.provider === 'perplexity') ? 'perplexity' : 'chatgpt';
+  provider = onlyPerplexity() || (nextTarget ? current?.provider === 'perplexity' : canUsePerplexity()) ? 'perplexity' : 'chatgpt';
   $('live-status').textContent = '';
   $('live-text').value = '';
   mode = nextMode;
@@ -300,13 +305,29 @@ async function send(event) {
     if (error) { $('live-status').textContent = error; return; }
     return sendPerplexity(draft?.text ?? text, draft);
   }
+  const active = generation;
+  beginFeedback(text, false);
   dispatch({type: 'sending', conversationId: target});
   try {
     await window.ChatHub.session.sendPrompt(target, text);
-    $('live-text').value = '';
-    dispatch({type: 'sent'});
+    if (active !== generation) return;
+    if (state.phase === 'sending') dispatch({type:'sent'});
+    // Only poll status. A lost stream must never cause a duplicate send.
+    let failures = 0;
+    while (active === generation && busy()) {
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      if (active !== generation || !busy()) return;
+      let result;
+      try { result = await window.ChatHub.session.liveStatus(); failures = 0; }
+      catch { if (++failures < 3) continue; }
+      if (active !== generation || !busy()) return;
+      if (result?.state === 'busy') continue;
+      if (result?.state === 'needs_sign_in') dispatch({type:'status',state:'needs_sign_in'});
+      dispatch({type:'resync'});
+      return;
+    }
   } catch (error) {
-    dispatch({type: 'rejected', code: rejectionCode(error)});
+    if (active === generation) dispatch({type: 'rejected', code: rejectionCode(error)});
   }
 }
 
@@ -358,6 +379,13 @@ if (typeof document !== 'undefined' && $('live-panel')) {
     refreshStatus();
   });
   $('live-close').addEventListener('click', () => closePanel(true));
+  $('chatgpt-open-settings').addEventListener('click', () => {
+    window.dispatchEvent(new Event('chat-hub:open-settings'));
+    $('chatgpt-settings').scrollIntoView({block:'center'});
+  });
+  window.addEventListener('chat-hub:chatgpt-connected', () => {
+    if (!isPerplexity()) dispatch({type:'status', state:'idle'});
+  });
   $('connect-perplexity').addEventListener('click', () => {
     window.dispatchEvent(new Event('chat-hub:open-settings'));
     $('perplexity-settings').scrollIntoView({block:'center'});
