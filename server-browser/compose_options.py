@@ -104,21 +104,51 @@ async def configure(page, editor, options):
         await page.keyboard.press("Escape")
 
 
+UPLOAD = "https://ppl-ai-file-upload.s3.amazonaws.com/"
+
+
+def upload_request(request):
+    return (request.url.startswith(UPLOAD) and request.method == "POST"
+            and request.resource_type in ("xhr", "fetch") and not request.is_navigation_request())
+
+
 async def attach(page, editor, files):
     area = toolbar(editor)
     field = area.locator("input[type=file]")
     if not await field.count():
         field = page.locator("input[type=file]")
-    await field.set_input_files(files, timeout=8000)
-    # Require each file to appear in the composer before enabling submission.
-    for _ in range(100):
-        ready = await area.evaluate("""(area, names) => {
-            const nodes = [...area.querySelectorAll('[title],[aria-label],[alt]')];
-            const labels = nodes.map(n => [n.title,n.getAttribute('aria-label'),n.getAttribute('alt')].join(' '));
-            return names.every(name => area.innerText.includes(name) || labels.some(t => t.includes(name)))
-                && !area.querySelector('[aria-busy=true],[role=progressbar],[role=alert]');
-        }""", [item["name"] for item in files])
-        if ready and await area.get_by_role("button", name="Submit", exact=True).is_enabled(timeout=4000):
-            return
-        await asyncio.sleep(.4)
-    raise ValueError("Upload not confirmed")
+    # Keep the exception to the provider allowlist on this page and only
+    # during an explicit upload. A failed chip can still display a filename.
+    accepted = set()
+
+    async def transfer(route, request):
+        if upload_request(request) and request.frame == page.main_frame:
+            await route.continue_()
+        else:
+            await route.abort("blockedbyclient")
+
+    def received(response):
+        if response.ok and upload_request(response.request):
+            accepted.add(response.request)
+
+    pattern = UPLOAD + "**"
+    await page.route(pattern, transfer)
+    page.on("response", received)
+    try:
+        await field.set_input_files(files, timeout=8000)
+        submit = area.get_by_role("button", name="Submit", exact=True)
+        for _ in range(120):
+            if len(accepted) == len(files) and await submit.is_enabled(timeout=4000):
+                ready = await page.evaluate("""names => {
+                    const labels = [...document.querySelectorAll('[title],[aria-label],[alt]')]
+                        .map(n => [n.title,n.getAttribute('aria-label'),n.getAttribute('alt')].join(' '));
+                    const text = document.body.innerText;
+                    return names.every(name => text.includes(name) || labels.some(t => t.includes(name)));
+                }""", [item["name"] for item in files])
+                if ready and not await area.locator('[aria-busy=true],[role=progressbar],[role=alert]').count():
+                    return
+            await asyncio.sleep(.4)
+        raise ValueError("Upload not confirmed")
+    finally:
+        page.remove_listener("response", received)
+        await page.unroute(pattern, transfer)

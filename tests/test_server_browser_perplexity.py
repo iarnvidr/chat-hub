@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server-browser"))
 from main import status_server
 from perplexity import HOME, PerplexityBrowser, PerplexityJobs, allowed, matches_reply, target, thread
 from history import catalog, transcript
-from compose_options import parse_options
+from compose_options import UPLOAD, attach, parse_options, upload_request
 
 
 class Library(unittest.IsolatedAsyncioTestCase):
@@ -132,6 +132,21 @@ class Library(unittest.IsolatedAsyncioTestCase):
 
 
 class Policy(unittest.TestCase):
+    def test_only_upload_posts_to_the_exact_endpoint(self):
+        from unittest.mock import Mock
+        req = Mock(url=UPLOAD, method="POST", resource_type="fetch")
+        req.is_navigation_request.return_value = False
+        self.assertTrue(upload_request(req))
+        self.assertFalse(allowed(UPLOAD, "fetch", False))
+        req.is_navigation_request.return_value = True
+        self.assertFalse(upload_request(req))
+        req.is_navigation_request.return_value = False
+        req.method = "GET"
+        self.assertFalse(upload_request(req))
+        req.method = "POST"
+        for req.url in (UPLOAD.replace("https:", "http:"), UPLOAD[:-1]+".example.org/", HOME):
+            self.assertFalse(upload_request(req))
+
     def test_explicit_new_chat_choices_and_bounded_files(self):
         opts = {"mode": "search", "model": "Test 3.1", "files": [{"name": "a.txt", "data": "YWJj"}]}
         upload = parse_options(opts, None, "test")["files"][0]
@@ -184,6 +199,38 @@ class Fake:
 
     async def close(self):
         pass
+
+
+class FileTransfer(unittest.IsolatedAsyncioTestCase):
+    async def test_names_and_enabled_submit_do_not_prove_upload(self):
+        from unittest.mock import AsyncMock, Mock, patch
+        page, editor = Mock(), Mock()
+        page.route = AsyncMock()
+        page.unroute = AsyncMock()
+        page.evaluate = AsyncMock(return_value=True)
+        area = editor.locator.return_value
+        area.locator.return_value.count = AsyncMock(return_value=0)
+        area.get_by_role.return_value.is_enabled = AsyncMock(return_value=True)
+        field = page.locator.return_value
+
+        async def send(files, timeout):
+            received = page.on.call_args.args[1]
+            for ok in outcomes:
+                req = Mock(url=UPLOAD, method="POST", resource_type="xhr")
+                req.is_navigation_request.return_value = False
+                received(Mock(ok=ok, request=req))
+
+        field.set_input_files = AsyncMock(side_effect=send)
+        files = [{"name": "a.pdf"}, {"name": "b.csv"}]
+        with patch("compose_options.asyncio.sleep", new=AsyncMock()):
+            outcomes = [True, False]
+            with self.assertRaises(ValueError):
+                await attach(page, editor, files)
+            page.unroute.assert_awaited_once()
+            page.remove_listener.assert_called_once()
+            outcomes = [True, True]
+            await attach(page, editor, files)
+            self.assertEqual(page.unroute.await_count, 2)
 
 
 class Sidecar(unittest.IsolatedAsyncioTestCase):
