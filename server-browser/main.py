@@ -100,6 +100,8 @@ async def status_server(collector: Collector, host: str, port: int,
                             raise ValueError()
                         if line[1] == "/chatgpt/session":
                             result = {"state": await session.connect(data)}
+                            # Only server-defined outcomes. Never log email, codes or URLs.
+                            print("ChatGPT sign-in", result["state"], flush=True)
                         else:
                             result = await asyncio.wait_for(chatgpt.command(data), 48)
                         reply("200 OK", result)
