@@ -799,7 +799,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/live/stream", get(live::stream))
         .route("/api/live/status", get(live::status))
         .route("/api/live/prompt", post(live::prompt))
-        .route("/api/live/perplexity", post(perplexity::submit))
+        .route(
+            "/api/live/perplexity",
+            post(perplexity::submit).layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024)),
+        )
+        .route("/api/live/perplexity/options", post(perplexity::options))
         .route("/api/live/perplexity/session", post(perplexity::session))
         .route(
             "/api/live/perplexity/history",

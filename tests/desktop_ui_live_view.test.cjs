@@ -8,6 +8,18 @@ const live = (kind, messageId, delta = '', conversationId = null) =>
   ({type: 'live', event: {kind, messageId, delta, conversationId}});
 const run = (reduceLive, state, ...actions) => actions.reduce(reduceLive, state);
 
+test('new chat guidance previews the instruction and rejects invalid domains and files', async () => {
+  const {instruction, fileProblem} = await import('../desktop-ui/compose-options.js');
+  assert.equal(instruction('', 'ignored'), '');
+  assert.match(instruction('sites', 'A.org, docs.example.com'), /a.org, docs.example.com/);
+  assert.equal(instruction('sites', 'https://example.com/a'), null);
+  const file = {name:'file.PDF', size:123};
+  assert.equal(fileProblem([file], '.pdf'), '');
+  assert.ok(fileProblem([file,file], '.pdf'));
+  assert.ok(fileProblem([{...file,size:8388609}], '.pdf'));
+  assert.ok(fileProblem([file], '.txt'));
+});
+
 test('Perplexity reports observed activity and only claims saving after capture', async () => {
   const {perplexityStatus} = await load();
   const waiting = stage => perplexityStatus({state:'waiting', stage});

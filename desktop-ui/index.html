@@ -93,13 +93,34 @@
             <button type="button" id="connect-perplexity" hidden>Connect Perplexity</button>
             <form id="live-composer">
               <label for="live-text" id="live-target">New chat</label>
-              <select id="live-provider" aria-label="Provider and action" hidden>
-                <option value="chatgpt">ChatGPT</option>
-                <option value="perplexity">Perplexity</option>
-                <option value="save">Perplexity · Save an existing thread</option>
-              </select>
+              <div id="live-provider" role="group" aria-label="Provider and action" hidden>
+                <button type="button" value="perplexity">Perplexity</button>
+                <button type="button" value="chatgpt">ChatGPT</button>
+                <button type="button" value="save">Save thread</button>
+              </div>
+              <div id="chatgpt-handoff" hidden>Paste your prompt in <a href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">ChatGPT ↗</a>. Replies stay there. Files and Perplexity options stay here.</div>
+              <div id="new-options" hidden>
+                <div class="new-controls">
+                  <label>Mode<select id="new-mode"><option value="search">Search</option></select></label>
+                  <label>Model<select id="new-model"><option value="">Account default</option></select></label>
+                  <label>Source guidance<select id="new-source">
+                    <option value="">All sources</option><option value="official">Primary sources</option>
+                    <option value="academic">Academic</option><option value="news">News</option>
+                    <option value="sites">Specific sites</option>
+                  </select></label>
+                </div>
+                <input id="new-sites" aria-label="Preferred sites" placeholder="example.org, example.com" autocomplete="off" hidden>
+                <div id="new-guidance" aria-live="polite" hidden></div>
+                <div id="new-info" role="status"></div>
+                <button id="new-retry" type="button" hidden>Reload options</button>
+              </div>
               <textarea id="live-text" rows="3" placeholder="Message ChatGPT…" autocomplete="off"></textarea>
-              <div class="actions"><button id="live-send" class="primary" type="submit">Send</button><button id="live-close" type="button">Close</button></div>
+              <input id="new-files" type="file" multiple hidden accept=".txt,.md,.csv,.json,.pdf,.jpg,.jpeg,.png,.webp,.heic,.gif,.docx,.xlsx,.pptx">
+              <div id="new-uploads" hidden></div>
+              <div class="actions">
+                <button id="new-attach" type="button" hidden>＋ Attach</button>
+                <button id="live-send" class="primary" type="submit">Send</button><button id="live-close" type="button">Close</button>
+              </div>
             </form>
           </section>
         </section>

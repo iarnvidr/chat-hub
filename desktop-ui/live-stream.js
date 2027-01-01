@@ -11,6 +11,8 @@ const stages = new Map([
   ['opening_thread', 'Opening this conversation'],
   ['checking_session', 'Checking your Perplexity session'],
   ['reading_thread', 'Loading the conversation'],
+  ['configuring', 'Applying your Perplexity options'],
+  ['uploading', 'Uploading files to Perplexity'],
   ['sending', 'Sending your message'],
   ['submitted', 'Sent · Waiting for Perplexity'],
   ['searching', 'Perplexity is searching'],

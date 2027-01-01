@@ -49,11 +49,70 @@ impl Capture {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
     slug: Option<String>,
     text: Option<String>,
+    options: Option<ChatOptions>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ChatOptions {
+    mode: String,
+    model: String,
+    files: Vec<Attachment>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Attachment {
+    name: String,
+    data: String,
+}
+
+fn model_label(s: &str) -> bool {
+    s.starts_with(char::is_alphanumeric)
+        && s.chars().count() <= 80
+        && s.chars()
+            .all(|c| c.is_alphanumeric() || " .()+/-_".contains(c))
+}
+
+impl ChatOptions {
+    fn valid(&self) -> bool {
+        matches!(
+            self.mode.as_str(),
+            "search" | "learn" | "council" | "research"
+        ) && (self.model.is_empty() || (self.mode == "search" && model_label(&self.model)))
+            && self.files.len() <= 3
+            && self.files.iter().all(|file| {
+                (1..=160).contains(&file.name.chars().count())
+                    && !file.name.contains(['/', '\\', ':'])
+                    && !file.name.chars().any(char::is_control)
+                    && !file.data.is_empty()
+                    && file.data.len().is_multiple_of(4)
+                    && file
+                        .data
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
+            })
+            && self
+                .files
+                .iter()
+                .map(|file| {
+                    file.data.len() / 4 * 3
+                        - file
+                            .data
+                            .chars()
+                            .rev()
+                            .take(2)
+                            .take_while(|c| *c == '=')
+                            .count()
+                })
+                .sum::<usize>()
+                <= 8 * 1024 * 1024
+    }
 }
 
 fn valid_slug(slug: &str) -> bool {
@@ -68,6 +127,10 @@ fn valid_slug(slug: &str) -> bool {
 impl Request {
     fn valid(&self) -> bool {
         self.slug.as_deref().is_none_or(valid_slug)
+            && self
+                .options
+                .as_ref()
+                .is_none_or(|o| self.slug.is_none() && o.valid())
             && match &self.text {
                 Some(text) => !text.trim().is_empty() && text.len() <= 32768,
                 None => self.slug.is_some(), // capture an existing thread without sending
@@ -123,6 +186,49 @@ pub async fn session(
     Ok(Json(json!({"state":name})))
 }
 
+fn public_options(result: &Value) -> Value {
+    if result["state"] != "ready" {
+        return json!({"state": "unavailable"});
+    }
+    let models: Vec<_> = result["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|s| model_label(s))
+        .take(32)
+        .collect();
+    let selected = result["selected"].as_str().filter(|s| models.contains(s));
+    let modes: Vec<_> = result["modes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|s| matches!(*s, "learn" | "council" | "research"))
+        .collect();
+    json!({"state":"ready","models":models,"selected":selected,"modes":modes,"files":result["files"] == true})
+}
+
+pub async fn options(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
+    check_bridge_access(&state, &headers)?;
+    let live = state
+        .live
+        .filter(|l| l.perplexity.is_some())
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let (200, reply) = live
+        .request("GET", "/perplexity/options", b"")
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    else {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let result = serde_json::from_slice(&reply).map_err(|_| StatusCode::BAD_GATEWAY)?;
+    Ok(Json(public_options(&result)))
+}
+
 pub async fn submit(
     State(state): State<WebState>,
     headers: HeaderMap,
@@ -151,7 +257,13 @@ pub async fn submit(
     tokio::spawn(async move {
         let capture = live.perplexity.as_ref().unwrap();
         let outcome = tokio::time::timeout(
-            Duration::from_secs(210),
+            Duration::from_secs(
+                if request.options.as_ref().is_some_and(|o| o.mode != "search") {
+                    930
+                } else {
+                    270
+                },
+            ),
             collect(&live, capture, &id, request),
         )
         .await
@@ -196,7 +308,8 @@ fn public_progress(result: &Value) -> Option<Value> {
         "waiting" => {
             let stage = match stage {
                 "opening" | "opening_thread" | "checking_session" | "reading_thread"
-                | "sending" | "submitted" | "searching" | "reading_sources" | "writing" => stage,
+                | "configuring" | "uploading" | "sending" | "submitted" | "searching"
+                | "reading_sources" | "writing" => stage,
                 _ => "accepted",
             };
             Some(json!({"state":"waiting","stage":stage}))
@@ -217,16 +330,14 @@ fn public_progress(result: &Value) -> Option<Value> {
     }
 }
 
-async fn collect(live: &Live, capture: &Capture, id: &str, request: Request) -> Option<Value> {
+async fn collect(live: &Live, capture: &Capture, id: &str, mut request: Request) -> Option<Value> {
     let path = format!("/perplexity/{id}");
-    let payload = json!({"slug":request.slug,"text":request.text});
-    let (202, _) = live
-        .request("POST", &path, payload.to_string().as_bytes())
-        .await
-        .ok()?
-    else {
+    let payload = serde_json::to_vec(&request).ok()?;
+    request.options = None;
+    let (202, _) = live.request("POST", &path, &payload).await.ok()? else {
         return None;
     };
+    drop(payload);
     loop {
         tokio::time::sleep(Duration::from_millis(300)).await;
         let (200, body) = live.request("GET", &path, b"").await.ok()? else {
@@ -238,6 +349,9 @@ async fn collect(live: &Live, capture: &Capture, id: &str, request: Request) -> 
                 capture.job.lock().await.as_mut()?.status = public_progress(&result)?;
             }
             "needs_sign_in" => return Some(json!({"state":"needs_sign_in"})),
+            state @ ("options_unavailable" | "upload_failed") => {
+                return Some(json!({"state":state}))
+            }
             "done" => {
                 let observation = normalize(&request, &result)?;
                 let answer = &result["turns"].as_array()?.last()?[1];
@@ -444,6 +558,7 @@ async fn import_thread(live: &Live, capture: &Capture, item: &Item) -> Result<()
     let result = read_library(live, json!({"slug":item.slug})).await?;
     let request = Request {
         slug: Some(item.slug.clone()),
+        options: None,
         text: None,
     };
     let mut observation = normalize(&request, &result).ok_or("incomplete")?;
@@ -558,11 +673,13 @@ mod tests {
         }
         assert!(!Request {
             slug: None,
+            options: None,
             text: None
         }
         .valid());
         let request = Request {
             slug: Some("thread-a".into()),
+            options: None,
             text: Some("question".into()),
         };
         for result in [
@@ -572,6 +689,29 @@ mod tests {
         ] {
             assert!(normalize(&request, &result).is_none());
         }
+    }
+
+    #[test]
+    fn new_chat_choices_are_scoped_and_filtered() {
+        let menu = public_options(&json!({"state":"ready","models":["Model 1.0", "bad\nname"],
+            "modes":["research", "unknown"], "files":true, "selected":"missing","private":"hidden"}));
+        assert_eq!(
+            menu,
+            json!({"state":"ready","models":["Model 1.0"],"modes":["research"],"selected":null,"files":true})
+        );
+        let mut req: Request = serde_json::from_value(json!({"text":"test","options":{
+            "mode":"search","model":"Best","files":[{"name":"doc.txt","data":"YWJj"}]}}))
+        .unwrap();
+        assert!(req.valid());
+        req.slug = Some("thread".into());
+        assert!(!req.valid());
+        req.slug = None;
+        req.options.as_mut().unwrap().mode = "research".into();
+        assert!(!req.valid());
+        req.options.as_mut().unwrap().model.clear();
+        assert!(req.valid());
+        req.options.as_mut().unwrap().files[0].name = "../path".into();
+        assert!(!req.valid());
     }
 
     #[test]
@@ -598,6 +738,7 @@ mod tests {
     fn unanswered_history_keeps_the_question_but_cannot_complete_a_live_prompt() {
         let mut request = Request {
             slug: Some("example".into()),
+            options: None,
             text: None,
         };
         let mut data = json!({"slug":"example","turns":[["question",null]]});
@@ -620,6 +761,7 @@ mod tests {
         let mut store = Store::in_memory().unwrap();
         let request = Request {
             slug: Some("example".into()),
+            options: None,
             text: None,
         };
         let data = json!({"slug":"example","title":"A real title","times":[123.0],"updated":124.0,
@@ -647,6 +789,7 @@ mod tests {
         let mut store = Store::in_memory().unwrap();
         let request = Request {
             slug: Some("thread-a".into()),
+            options: None,
             text: None,
         };
         let mut result = json!({"slug":"thread-a","turns":[["question","answer"]]});

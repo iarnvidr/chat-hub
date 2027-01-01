@@ -60,8 +60,11 @@ export function httpBridge({ fetchImpl = globalThis.fetch, base = '' } = {}) {
     perplexityHistory(refresh = false) {
       return request('/api/live/perplexity/history', refresh ? {method:'POST', body:'{}'} : {});
     },
-    startPerplexity(slug, text) {
-      return request('/api/live/perplexity', {method:'POST', body:JSON.stringify({slug, text})});
+    perplexityOptions() {
+      return request('/api/live/perplexity/options', {method:'POST', body:'{}'});
+    },
+    startPerplexity(slug, text, options) {
+      return request('/api/live/perplexity', {method:'POST', redirect:'error', body:JSON.stringify({slug, text, options})});
     },
     perplexityProgress(job) { return request('/api/live/perplexity/' + encodeURIComponent(job)); },
     sendPrompt(conversationId, text) {
