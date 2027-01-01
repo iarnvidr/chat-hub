@@ -96,6 +96,22 @@ class PerplexityBrowser(HeadlessBrowser):
     library_page = None
     library_contexts = None
 
+    async def options(self):
+        from compose_options import available
+        if not self.context:
+            return {"state": "unavailable"}
+        page = await self.context.new_page()
+        try:
+            await page.goto(HOME, wait_until="domcontentloaded", timeout=25000)
+            editor = page.locator(COMPOSER).last
+            await editor.wait_for(timeout=9000)
+            if not page.url.startswith(HOME) or await sign_in_control(page).is_visible():
+                return {"state": "needs_sign_in"}
+            await page.locator(ACCOUNT).first.wait_for(timeout=6000)
+            return await available(page, editor)
+        finally:
+            await page.close()
+
     async def history(self, body):
         from history import catalog, transcript
         # A separate tab shares the signed-in profile and proxy but cannot
@@ -184,7 +200,7 @@ class PerplexityBrowser(HeadlessBrowser):
                 return state
         return "retry_code" if state == "code" else "unavailable"
 
-    async def capture(self, slug, text, update):
+    async def capture(self, slug, text, update, options=None):
         from history import transcript
         def stage(name):
             update({"state": "waiting", "stage": name})
@@ -228,8 +244,25 @@ class PerplexityBrowser(HeadlessBrowser):
                 raise ValueError("Unexpected new chat destination")
             if slug and not before:
                 raise ValueError("Incomplete thread before sending")
+            if options is not None:
+                from compose_options import configure, attach
+                stage("configuring")
+                try:
+                    await configure(page, editor, options)
+                    if not page.url.startswith(HOME) or urlsplit(page.url).path != "/":
+                        raise ValueError("Unexpected destination")
+                except Exception:
+                    return {"state": "options_unavailable"}
+                if options["files"]:
+                    stage("uploading")
+                    try:
+                        await editor.fill(text)
+                        await attach(page, editor, options["files"])
+                    except Exception:
+                        return {"state": "upload_failed"}
             stage("sending")
-            await editor.fill(text)
+            if not options or not options["files"]:
+                await editor.fill(text)
             await editor.press("Enter")
             stage("submitted")
         return await self._receive(page, slug, text, before, structured, update)
@@ -349,6 +382,21 @@ class PerplexityJobs:
         self.job = self.task = self.result = None
         self.connecting = False
         self.last_email = float("-inf")
+        self.options_lock = asyncio.Lock()
+        self.menu = None
+        self.menu_time = float("-inf")
+
+    async def options(self):
+        async with self.options_lock:
+            if self.menu and time.monotonic() - self.menu_time < 600:
+                return self.menu
+            try:
+                result = await asyncio.wait_for(self.browser.options(), 50)
+                if result.get("state") == "ready":
+                    self.menu, self.menu_time = result, time.monotonic()
+                return result
+            except Exception:
+                return {"state": "unavailable"}
 
     async def connect(self, body):
         if self.connecting or (self.task and not self.task.done()):
@@ -366,23 +414,30 @@ class PerplexityJobs:
             return "invalid"
         self.connecting = True
         try:
-            return await asyncio.wait_for(self.browser.connect(action, value), 50)
+            result = await asyncio.wait_for(self.browser.connect(action, value), 50)
+            if action != "check" or result != "connected":
+                self.menu = None
+            return result
         except Exception:
             return "unavailable"
         finally:
             self.connecting = False
 
-    def submit(self, job, slug, text):
+    def submit(self, job, slug, text, options=None):
         if self.connecting or (self.task and not self.task.done()):
             return False
         self.job, self.result = job, {"state": "waiting"}
-        self.task = asyncio.create_task(self._run(job, slug, text))
+        self.task = asyncio.create_task(self._run(job, slug, text, options))
         return True
 
-    async def _run(self, job, slug, text):
+    async def _run(self, job, slug, text, options):
         try:
+            kwargs = {"options": options} if options else {}
+            timeout = 900 if options and options["mode"] != "search" else 240
             self.result = await asyncio.wait_for(self.browser.capture(
-                slug, text, lambda result: setattr(self, "result", result)), 180)
+                slug, text, lambda result: setattr(self, "result", result), **kwargs), timeout)
+            if self.result["state"] == "options_unavailable" or options and options["model"]:
+                self.menu = None
         except Exception:
             self.result = {"state": "error"}
         asyncio.get_running_loop().call_later(30, self._expire, job)

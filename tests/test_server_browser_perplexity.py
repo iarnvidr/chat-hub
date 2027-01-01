@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server-browser"))
 from main import status_server
 from perplexity import HOME, PerplexityBrowser, PerplexityJobs, allowed, matches_reply, target, thread
 from history import catalog, transcript
+from compose_options import parse_options
 
 
 class Library(unittest.IsolatedAsyncioTestCase):
@@ -131,6 +132,20 @@ class Library(unittest.IsolatedAsyncioTestCase):
 
 
 class Policy(unittest.TestCase):
+    def test_explicit_new_chat_choices_and_bounded_files(self):
+        opts = {"mode": "search", "model": "Test 3.1", "files": [{"name": "a.txt", "data": "YWJj"}]}
+        upload = parse_options(opts, None, "test")["files"][0]
+        self.assertEqual(upload, {"name": "a.txt", "mimeType": "text/plain", "buffer": b"abc"})
+        self.assertIsNone(parse_options(None, "existing", "follow-up"))
+        with self.assertRaises(ValueError):
+            parse_options(opts, "existing", "follow-up")
+        for bad in [{"mode": "research"}, {"mode": "unknown"}, {"files": opts["files"] * 2},
+                    {"files": [{"name": "../x.pdf", "data": "Zm9v"}]},
+                    {"files": [{"name": "x.pdf", "data": "?"}]},
+                    {"files": [{"name": "x.js", "data": "YWJj"}]}, {"model": "x\ny"}]:
+            with self.assertRaises(ValueError):
+                parse_options({**opts, **bad}, None, "test")
+
     def test_strict_thread_destination(self):
         for bad in ["..", ".hidden", "a..b", "foo/", "x?y", "x%2fy", "x#f", "https://example.test", 3]:
             with self.assertRaises(ValueError):
@@ -195,6 +210,18 @@ class Sidecar(unittest.IsolatedAsyncioTestCase):
         writer.close()
         await writer.wait_closed()
         return int(head.split()[1]), json.loads(data)
+
+    async def test_options_are_private_cached_and_never_submit(self):
+        from unittest.mock import AsyncMock
+        endpoint = "/perplexity/options"
+        menu = {"state": "ready", "models": ["Test"], "files": True, "modes": []}
+        self.browser.options = AsyncMock(return_value=menu)
+        self.assertEqual((await self.call(secret="wrong", path=endpoint))[0], 401)
+        self.browser.options.assert_not_called()
+        for _ in range(2):
+            self.assertEqual(await self.call(path=endpoint), (200, menu))
+        self.browser.options.assert_awaited_once()
+        self.assertEqual(self.browser.calls, [])
 
     async def test_private_session_is_bounded_and_never_echoes_credentials(self):
         endpoint = "/perplexity/session"

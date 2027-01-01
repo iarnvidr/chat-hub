@@ -68,7 +68,10 @@ impl Live {
         path: &str,
         body: &[u8],
     ) -> Result<(u16, Vec<u8>), ()> {
-        let timeout = if matches!(path, "/perplexity/session" | "/perplexity/history") {
+        let timeout = if matches!(
+            path,
+            "/perplexity/session" | "/perplexity/history" | "/perplexity/options"
+        ) {
             Duration::from_secs(55)
         } else {
             SIDECAR_TIMEOUT

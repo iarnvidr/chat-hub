@@ -23,6 +23,7 @@ from collector import Collector
 from policy import prompt_target_url, prompt_text_ok
 from prompts import PromptJobs
 from perplexity import PerplexityBrowser, PerplexityJobs, target
+from compose_options import parse_options
 
 
 def loopback_addr(value: str) -> tuple[str, int]:
@@ -99,6 +100,8 @@ async def status_server(collector: Collector, host: str, port: int,
     async def perplexity_request(reader, reply, headers, method, job):
         if not authorized(headers.get("authorization", ""), secret):
             return reply("401 Unauthorized", {})
+        if job == "options" and method == "GET":
+            return reply("200 OK", await perplexity.options())
         if job in ("session", "history") and method == "POST":
             try:
                 size = int(headers.get("content-length", "0"))
@@ -126,16 +129,17 @@ async def status_server(collector: Collector, host: str, port: int,
             return reply("405 Method Not Allowed", {})
         try:
             length = int(headers.get("content-length", "0"))
-            if not 0 < length <= 200_000:
+            if not 0 < length <= 12 * 1024 * 1024:
                 raise ValueError()
             body = json.loads(await asyncio.wait_for(reader.readexactly(length), 10))
             slug, text = body["slug"], body["text"]
+            options = parse_options(body.get("options"), slug, text)
             target(slug)
             if not (slug and text is None) and not prompt_text_ok(text):
                 raise ValueError()
         except (ValueError, KeyError, TypeError):
             return reply("400 Bad Request", {})
-        if not perplexity.submit(job, slug, text):
+        if not perplexity.submit(job, slug, text, options):
             return reply("409 Conflict", {})
         reply("202 Accepted", {})
 

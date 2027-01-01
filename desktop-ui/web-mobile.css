@@ -3,6 +3,25 @@ body:has(#live-panel:not([hidden])) #library-reader { scroll-padding-bottom: 1re
 #live-composer select { max-width: 100%; min-width: 0; padding: 8px; }
 #live-composer textarea { resize: vertical; }
 #live-composer .actions { justify-content: flex-end; }
+#live-provider, .new-controls, #new-options, #new-uploads { display: grid; gap: 8px; min-width: 0; }
+#live-provider, .new-controls { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#live-provider button { padding: 8px 4px; font-size: 13px; }
+#live-provider button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+#new-options, #new-uploads, #chatgpt-handoff { font-size: 13px; color: var(--muted); line-height: 1.45; }
+#new-options { margin-block: 4px; }
+.new-controls label { display: grid; gap: 5px; min-width: 0; }
+.new-controls select, #new-sites { width: 100%; color: var(--text); }
+#new-options button { justify-self: start; }
+#new-info:empty { display: none; }
+#new-uploads button { text-align: left; overflow-wrap: anywhere; }
+#live-composer #new-attach { margin-right: auto; flex: none; }
+#live-composer [hidden], #live-panel.in-flight #new-attach { display: none; }
+@media (max-width: 600px) {
+  .new-controls { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .new-controls label:last-child { grid-column: 1 / -1; }
+  #new-sites { font-size: 16px; }
+  #live-composer .actions { flex-wrap: wrap; }
+}
 #live-status { max-width: 46rem; margin-inline: auto; }
 #live-question, #live-output { max-width: 46rem; margin-inline: auto; }
 #live-question-body { white-space: pre-wrap; }

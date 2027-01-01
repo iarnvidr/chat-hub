@@ -2,6 +2,7 @@
 // server (which drives the headless browser); the reply is drawn from the
 // observed stream deltas, then replaced by the saved conversation.
 import {renderMarkdown} from './render.js';
+import {createOptions} from './compose-options.js';
 import {chatgptConversationId, perplexityThread} from './continuation.js';
 import {
   connectLiveStream, initialLive, liveAvailable, needsLibraryReload, perplexityStatus, promptProblem, reduceLive, rejectionCode, statusLine,
@@ -22,7 +23,9 @@ let elapsedTimer, receiptTimer;
 let follow = true;
 let savedId = null;
 let lastDrawn = '';
-const isPerplexity = () => $('live-provider').value !== 'chatgpt';
+let provider = 'chatgpt', options;
+const isPerplexity = () => provider === 'perplexity' || provider === 'save';
+const handoff = () => provider === 'chatgpt' && onlyPerplexity();
 const canUsePerplexity = () => window.ChatHub?.capabilities?.perplexity === true;
 const onlyPerplexity = () => window.ChatHub?.capabilities?.perplexity_only === true;
 function threadId() {
@@ -82,13 +85,18 @@ function endFeedback() {
 }
 
 function render() {
-  if (!isPerplexity()) $('live-status').textContent = statusLine(state);
-  const save = $('live-provider').value === 'save';
+  if (!isPerplexity() && !handoff()) $('live-status').textContent = statusLine(state);
+  const save = provider === 'save';
   $('live-provider').hidden = !canUsePerplexity() || Boolean(target);
-  $('live-provider').disabled = busy();
+  for (const button of $('live-provider').children) {
+    button.disabled = busy();
+    button.setAttribute('aria-pressed', String(button.value === provider));
+  }
+  $('chatgpt-handoff').hidden = !handoff();
+  options.show(mode === 'new' && !target && provider === 'perplexity');
   $('live-text').placeholder = save ? 'https://www.perplexity.ai/search/…' :
     isPerplexity() ? 'Message Perplexity…' : 'Message ChatGPT…';
-  $('live-send').textContent = save ? 'Save thread' : 'Send';
+  $('live-send').textContent = handoff() ? 'Copy & open ChatGPT' : save ? 'Save thread' : 'Send';
   $('live-send').disabled = busy();
   $('live-text').readOnly = busy();
   $('live-target').textContent = save ? 'Perplexity thread link' : target ? 'Continuing this chat' : 'New chat';
@@ -126,7 +134,8 @@ function openPanel(nextMode, nextTarget) {
   reloadTimers.forEach(clearTimeout);
   window.dispatchEvent(new Event('chat-hub:show-local'));
   document.body.classList.add('mobile-reader');
-  $('live-provider').value = onlyPerplexity() || (nextTarget && current?.provider === 'perplexity') ? 'perplexity' : 'chatgpt';
+  options.reset();
+  provider = onlyPerplexity() || (nextTarget && current?.provider === 'perplexity') ? 'perplexity' : 'chatgpt';
   $('live-status').textContent = '';
   $('live-text').value = '';
   mode = nextMode;
@@ -145,6 +154,7 @@ function openPanel(nextMode, nextTarget) {
 }
 
 function closePanel(returnToList = false) {
+  options.reset();
   generation++;
   endFeedback();
   clearTimeout(drawTimer);
@@ -161,7 +171,7 @@ function closePanel(returnToList = false) {
 }
 
 async function refreshStatus() {
-  if (isPerplexity()) return;
+  if (isPerplexity() || handoff()) return;
   try {
     const result = await window.ChatHub.session.liveStatus();
     dispatch({type: 'status', state: typeof result?.state === 'string' ? result.state : 'error'});
@@ -170,8 +180,8 @@ async function refreshStatus() {
   }
 }
 
-async function sendPerplexity(text) {
-  const save = $('live-provider').value === 'save';
+async function sendPerplexity(text, draft) {
+  const save = provider === 'save';
   const slug = save ? perplexityThread(text.trim()) : target;
   const status = $('live-status');
   if (save && !slug) {
@@ -185,11 +195,18 @@ async function sendPerplexity(text) {
   beginFeedback(text, save);
   render();
   try {
-    const {job_id} = await window.ChatHub.session.startPerplexity(slug, save ? null : text);
+    let settings;
+    try { settings = await draft?.encode(); }
+    catch {
+      if (active === generation) status.textContent = 'Could not read the files. Reattach them and try again.';
+      return;
+    }
+    if (active !== generation) return;
+    const {job_id} = await window.ChatHub.session.startPerplexity(slug, save ? null : text, settings);
     if (active !== generation) return;
     state.phase = 'waiting';
     status.textContent = 'ChatHub received your request';
-    const deadline = Date.now() + 225_000;
+    const deadline = Date.now() + (settings && settings.mode !== 'search' ? 950_000 : 290_000);
     let failures = 0;
     while (Date.now() < deadline) {
       await new Promise(resolve => setTimeout(resolve, failures ? 1500 : 400));
@@ -224,6 +241,15 @@ async function sendPerplexity(text) {
         }
         continue;
       }
+      if (result.state === 'options_unavailable') {
+        status.textContent = 'Nothing sent. Check the refreshed options and choose again.';
+        options.reload();
+        return;
+      }
+      if (result.state === 'upload_failed') {
+        status.textContent = 'File upload unconfirmed. Your message was not sent. Check your files and retry.';
+        return;
+      }
       if (result.state === 'needs_sign_in') {
         status.textContent = 'Connect Perplexity in Settings, then send again.';
         $('connect-perplexity').hidden = false;
@@ -233,7 +259,9 @@ async function sendPerplexity(text) {
     }
     if (active === generation) status.textContent = 'Could not confirm capture. Check the thread before sending again.';
   } catch (error) {
-    if (active === generation) status.textContent = error?.status === 409
+    if (active === generation) status.textContent = error?.status === 413
+      ? 'Upload too large. Remove files or use smaller ones.'
+      : error?.status === 409
       ? 'Perplexity is busy. Try again in a moment.'
       : 'Connection lost. Check your library before sending again.';
   } finally {
@@ -252,7 +280,26 @@ async function send(event) {
   const text = $('live-text').value;
   const problem = promptProblem(text);
   if (problem) { $('live-status').textContent = problem; return; }
-  if (isPerplexity()) return sendPerplexity(text);
+  if (handoff()) {
+    const active = generation;
+    try {
+      await navigator.clipboard.writeText(text);
+      if (!handoff() || active !== generation) return;
+      $('live-status').textContent = 'Copied. If the tab didn’t open, use the ChatGPT link below.';
+      window.open('https://chatgpt.com/', '_blank', 'noopener,noreferrer');
+    } catch {
+      if (!handoff() || active !== generation) return;
+      $('live-text').select();
+      $('live-status').textContent = 'Copy the selected prompt, then use the ChatGPT link below.';
+    }
+    return;
+  }
+  if (isPerplexity()) {
+    const draft = provider === 'perplexity' && !target ? options.prepare(text) : null;
+    const error = draft?.error || promptProblem(draft?.text ?? text);
+    if (error) { $('live-status').textContent = error; return; }
+    return sendPerplexity(draft?.text ?? text, draft);
+  }
   dispatch({type: 'sending', conversationId: target});
   try {
     await window.ChatHub.session.sendPrompt(target, text);
@@ -274,7 +321,7 @@ function start() {
   started = true;
   showControls();
   if (onlyPerplexity()) {
-    $('live-provider').querySelector('[value="chatgpt"]').remove();
+    $('live-provider').querySelector('[value="chatgpt"]').textContent = 'ChatGPT ↗';
     return;
   }
   connectLiveStream({EventSource: window.EventSource, dispatch});
@@ -283,6 +330,7 @@ function start() {
 }
 
 if (typeof document !== 'undefined' && $('live-panel')) {
+  options = createOptions();
   const reader = $('library-reader');
   reader.addEventListener('scroll', () => {
     if (!$('live-panel').classList.contains('in-flight')) return;
@@ -300,7 +348,10 @@ if (typeof document !== 'undefined' && $('live-panel')) {
     const id = threadId();
     if (id) openPanel('continue', id);
   });
-  $('live-provider').addEventListener('change', () => {
+  $('live-provider').addEventListener('click', event => {
+    if (busy() || !event.target.matches('button') || provider === event.target.value) return;
+    provider = event.target.value;
+    $('connect-perplexity').hidden = true;
     $('live-status').textContent = '';
     state = initialLive();
     render();
@@ -312,6 +363,7 @@ if (typeof document !== 'undefined' && $('live-panel')) {
     $('perplexity-settings').scrollIntoView({block:'center'});
   });
   window.addEventListener('chat-hub:perplexity-connected', () => {
+    options.reload();
     $('connect-perplexity').hidden = true;
     $('live-status').textContent = 'Connected to Perplexity.';
   });
