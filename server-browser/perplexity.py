@@ -85,6 +85,13 @@ async def rendered(page, selectors):
     return []
 
 
+def matches_reply(saved, source, prior, text):
+    """Bind the response to this submission even when prompts repeat."""
+    turns = saved.get("turns") or []
+    return (saved.get("slug") == source and len(turns) == prior + 1
+            and bool(turns[-1][1]) and turns[-1][0].split() == text.split())
+
+
 class PerplexityBrowser(HeadlessBrowser):
     library_page = None
     library_contexts = None
@@ -225,6 +232,67 @@ class PerplexityBrowser(HeadlessBrowser):
             await editor.fill(text)
             await editor.press("Enter")
             stage("submitted")
+        return await self._receive(page, slug, text, before, structured, update)
+
+    async def _receive(self, page, slug, text, before, structured, update):
+        # Completion is independent of the DOM. A stale stop button, delayed
+        # navigation or a virtualized answer must not mask a saved reply.
+        from history import transcript
+        prior = len(structured["turns"]) if structured else (len(before) if slug else 0)
+        latest = None
+
+        def publish(event):
+            nonlocal latest
+            if latest and latest["state"] == "streaming" and event["state"] == "waiting":
+                return
+            if event != latest:
+                latest = event
+                update(event)
+
+        observer = asyncio.create_task(self._observe(page, text, before, publish))
+        allow_rendered = not structured
+        try:
+            while True:
+                done, _ = await asyncio.wait({observer}, timeout=3)
+                if done:
+                    return observer.result()
+                if not page.url.startswith(HOME):
+                    raise ValueError("Unexpected destination")
+                source = slug
+                if page.url.startswith((HOME + "search/", HOME + "session/")):
+                    address = thread(page.url)
+                    if slug and slug != address:
+                        raise ValueError("Wrong thread")
+                    source = address
+                if not source:
+                    continue
+                # Use the same signed-in, proxied browser. Prefer the library
+                # tab so a redirect in the foreground cannot cancel this read.
+                reader = self.library_page
+                if not reader or reader.is_closed() or not reader.url.startswith(HOME):
+                    reader = page
+                try:
+                    saved = await transcript(reader, source, (self.library_contexts or {}).get(source))
+                except Exception:
+                    if allow_rendered and page.url.startswith((HOME + "search/", HOME + "session/")):
+                        fallback = await self._rendered_result(page, source, text, before)
+                        if fallback:
+                            return fallback
+                    continue
+                allow_rendered = False
+                if text is None:
+                    return saved
+                if not matches_reply(saved, source, prior, text):
+                    continue
+                answer = saved["turns"][-1][1]
+                if saved["reply_complete"]:
+                    return saved
+                publish({"state": "streaming", "stage": "writing", "answer": answer})
+        finally:
+            observer.cancel()
+            await asyncio.gather(observer, return_exceptions=True)
+
+    async def _observe(self, page, text, before, update):
         previous, changed = None, time.monotonic()
         last_activity = 0
         while True:
@@ -240,7 +308,7 @@ class PerplexityBrowser(HeadlessBrowser):
                 if text is not None and previous is None and time.monotonic() - last_activity >= 1:
                     last_activity = time.monotonic()
                     try:
-                        stage(await activity(page))
+                        update({"state": "waiting", "stage": await activity(page)})
                     except Exception:
                         # The provider can navigate while we read a transient label.
                         # A missing progress indicator must not abort capture.
@@ -251,38 +319,27 @@ class PerplexityBrowser(HeadlessBrowser):
             if previous != replies:
                 previous, changed = replies, time.monotonic()
                 update({"state": "streaming", "stage": "writing", "answer": replies[-1]})
-            if time.monotonic() - changed < 3 or await page.locator(STOP).count():
-                continue
-            if not page.url.startswith((HOME + "search/", HOME + "session/")):
-                continue
-            source = thread(page.url)
-            if slug and slug != source:
-                raise ValueError("Wrong thread")
-            update({"state": "streaming", "stage": "confirming", "answer": replies[-1]})
-            try:
-                saved = await transcript(page, source, (self.library_contexts or {}).get(source))
-            except Exception:
-                saved = None
-            if saved:
-                prior = len(structured["turns"]) if structured else (len(before) if slug else 0)
-                if text and (len(saved["turns"]) != prior + 1 or not saved["turns"][-1][1]
-                             or saved["turns"][-1][0].split() != text.split()):
-                    changed = time.monotonic()
-                    continue
-                return saved
-            if structured:
-                changed = time.monotonic()
-                continue
-            if text and len(replies) != len(before) + 1:
-                raise ValueError("Unexpected number of replies")
-            prompts = await rendered(page, QUESTIONS)
-            if len(replies) == 1 and not prompts and text:
-                prompts = [text]
-            if len(prompts) != len(replies) or not all(prompts) or not all(replies):
-                raise ValueError("Incomplete thread")
-            if text and prompts[-1].split() != text.split():
-                raise ValueError("Wrong prompt")
-            return {"state": "done", "slug": source, "turns": list(zip(prompts, replies))}
+            elif time.monotonic() - changed >= 2:
+                update({"state": "streaming", "stage": "confirming", "answer": replies[-1]})
+
+    async def _rendered_result(self, page, source, text, before):
+        if await page.locator(STOP).count():
+            return None
+        replies = await rendered(page, ANSWERS)
+        if not replies or (text and len(replies) != len(before) + 1):
+            return None
+        await asyncio.sleep(3)
+        if (thread(page.url) != source or await page.locator(STOP).count()
+                or replies != await rendered(page, ANSWERS) or await sign_in_control(page).is_visible()):
+            return None
+        prompts = await rendered(page, QUESTIONS)
+        if len(replies) == 1 and not prompts and text:
+            prompts = [text]
+        if len(prompts) != len(replies) or not all(prompts) or not all(replies):
+            return None
+        if text and prompts[-1].split() != text.split():
+            raise ValueError("Wrong prompt")
+        return {"state": "done", "slug": source, "turns": list(zip(prompts, replies))}
 
 
 class PerplexityJobs:
