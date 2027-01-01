@@ -5,6 +5,30 @@
 export const MAX_LIVE_CHARS = 500_000;
 export const MAX_PROMPT_BYTES = 32 * 1024;
 
+const stages = new Map([
+  ['accepted', 'ChatHub received your request'],
+  ['opening', 'Opening Perplexity'],
+  ['opening_thread', 'Opening this conversation'],
+  ['checking_session', 'Checking your Perplexity session'],
+  ['reading_thread', 'Loading the conversation'],
+  ['sending', 'Sending your message'],
+  ['submitted', 'Sent · Waiting for Perplexity'],
+  ['searching', 'Perplexity is searching'],
+  ['reading_sources', 'Perplexity is reading sources'],
+  ['writing', 'Perplexity is replying'],
+  ['confirming', 'Checking the full reply'],
+  ['saving', 'Saving to your library'],
+]);
+
+export function perplexityStatus(result, save = false) {
+  if (result.state === 'saving') return stages.get('saving');
+  if (result.state === 'streaming') {
+    if (save) return 'Reading the saved thread';
+    return stages.get(result.stage === 'confirming' ? 'confirming' : 'writing');
+  }
+  return stages.get(result.stage) || (save ? 'Opening the thread' : 'Waiting for Perplexity');
+}
+
 // The server-mode live view. Desktop uses its own provider view instead.
 export const liveAvailable = ({native = false, transport, capabilities} = {}) =>
   !native && transport === 'http' && capabilities?.live === true;

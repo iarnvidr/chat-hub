@@ -8,6 +8,21 @@ const live = (kind, messageId, delta = '', conversationId = null) =>
   ({type: 'live', event: {kind, messageId, delta, conversationId}});
 const run = (reduceLive, state, ...actions) => actions.reduce(reduceLive, state);
 
+test('Perplexity reports observed activity and only claims saving after capture', async () => {
+  const {perplexityStatus} = await load();
+  const waiting = stage => perplexityStatus({state:'waiting', stage});
+  assert.match(waiting('opening_thread'), /Opening/);
+  assert.match(waiting('checking_session'), /session/);
+  assert.match(waiting('submitted'), /Sent/);
+  assert.match(waiting('searching'), /searching/);
+  assert.match(waiting('reading_sources'), /sources/);
+  assert.equal(waiting('private upstream text'), 'Waiting for Perplexity');
+  assert.match(perplexityStatus({state:'streaming'}), /replying/);
+  assert.match(perplexityStatus({state:'streaming',stage:'confirming'}), /Checking/);
+  assert.match(perplexityStatus({state:'saving'}), /Saving/);
+  assert.match(perplexityStatus({state:'streaming'}, true), /Reading/);
+});
+
 test('live view needs server mode with the live capability; provider view stays desktop-only', async () => {
   const {liveAvailable, providerViewAvailable} = await load();
   assert.equal(liveAvailable({transport: 'http', capabilities: {live: true}}), true);

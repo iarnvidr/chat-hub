@@ -110,7 +110,11 @@ thread identifiers, titles and timestamps over the private loopback channel.
   `https://www.perplexity.ai/search/…` or `https://www.perplexity.ai/session/…`
   link to capture without posting.
   The browser constructs its own destination using only the thread slug.
-* The PWA polls the authenticated job for rendered answer updates. The web
+* The PWA polls the authenticated job for progress and rendered answer updates.
+  The status line distinguishes account checks, prompt submission, visible
+  search activity, reply verification and library writes. The timer shows
+  elapsed time. Scroll up to pause following the reply and choose **Latest**
+  to resume. Brief connection failures retry only the progress read. The web
   process finishes the job independently if the tab closes. Completed turns
   go through the capture writer and appear in the Chat list and search.
   The status endpoint contains no prompts. If capture fails, check the

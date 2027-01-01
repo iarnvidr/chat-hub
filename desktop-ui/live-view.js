@@ -4,7 +4,7 @@
 import {renderMarkdown} from './render.js';
 import {chatgptConversationId, perplexityThread} from './continuation.js';
 import {
-  connectLiveStream, initialLive, liveAvailable, needsLibraryReload, promptProblem, reduceLive, rejectionCode, statusLine,
+  connectLiveStream, initialLive, liveAvailable, needsLibraryReload, perplexityStatus, promptProblem, reduceLive, rejectionCode, statusLine,
 } from './live-stream.js';
 
 const $ = id => document.getElementById(id);
@@ -18,6 +18,10 @@ let drawTimer = null;
 let reloadTimers = [];
 let started = false;
 let generation = 0;
+let elapsedTimer, receiptTimer;
+let follow = true;
+let savedId = null;
+let lastDrawn = '';
 const isPerplexity = () => $('live-provider').value !== 'chatgpt';
 const canUsePerplexity = () => window.ChatHub?.capabilities?.perplexity === true;
 const onlyPerplexity = () => window.ChatHub?.capabilities?.perplexity_only === true;
@@ -38,10 +42,43 @@ const busy = () => ['sending', 'waiting', 'streaming'].includes(state.phase);
 
 function drawOutput() {
   drawTimer = null;
+  if (state.text === lastDrawn) return;
+  lastDrawn = state.text;
   const body = $('live-output-body');
   body.replaceChildren();
   if (state.text) renderMarkdown(state.text, body);
   $('live-output').hidden = !state.text;
+  followReply();
+}
+
+function followReply() {
+  if (!follow || !$('live-panel').classList.contains('in-flight')) return;
+  const reader = $('library-reader');
+  reader.scrollTop = reader.scrollHeight;
+}
+
+function beginFeedback(text, save) {
+  const startedAt = Date.now();
+  follow = true;
+  $('live-text').blur();
+  $('live-question-body').textContent = save ? '' : text;
+  $('live-question').hidden = save;
+  $('live-panel').classList.add('in-flight');
+  $('live-elapsed').hidden = false;
+  const tick = () => {
+    const seconds = Math.floor((Date.now() - startedAt) / 1000);
+    $('live-elapsed').textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  };
+  tick();
+  elapsedTimer = setInterval(tick, 1000);
+  followReply();
+}
+
+function endFeedback() {
+  clearInterval(elapsedTimer);
+  $('live-panel').classList.remove('in-flight');
+  $('live-elapsed').hidden = $('live-jump').hidden = $('live-question').hidden = true;
+  $('live-question-body').textContent = '';
 }
 
 function render() {
@@ -80,6 +117,11 @@ function dispatch(action) {
 }
 
 function openPanel(nextMode, nextTarget) {
+  if (mode && busy() && !$('live-panel').hidden) {
+    follow = true;
+    followReply();
+    return;
+  }
   generation++;
   reloadTimers.forEach(clearTimeout);
   window.dispatchEvent(new Event('chat-hub:show-local'));
@@ -104,6 +146,13 @@ function openPanel(nextMode, nextTarget) {
 
 function closePanel(returnToList = false) {
   generation++;
+  endFeedback();
+  clearTimeout(drawTimer);
+  drawTimer = null;
+  lastDrawn = '';
+  $('live-output-body').replaceChildren();
+  $('live-output').hidden = true;
+  $('connect-perplexity').hidden = true;
   if (returnToList && mode === 'new') document.body.classList.remove('mobile-reader');
   mode = null;
   target = null;
@@ -131,28 +180,48 @@ async function sendPerplexity(text) {
   }
   const active = generation;
   state = {...initialLive(), phase:'sending'};
-  status.textContent = save ? 'Opening thread…' : 'Sending to Perplexity…';
+  status.textContent = save ? 'Opening thread…' : 'Contacting ChatHub…';
+  $('connect-perplexity').hidden = true;
+  beginFeedback(text, save);
   render();
   try {
     const {job_id} = await window.ChatHub.session.startPerplexity(slug, save ? null : text);
-    for (let i = 0; i < 220; i++) {
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      const result = await window.ChatHub.session.perplexityProgress(job_id);
+    if (active !== generation) return;
+    state.phase = 'waiting';
+    status.textContent = 'ChatHub received your request';
+    const deadline = Date.now() + 225_000;
+    let failures = 0;
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, failures ? 1500 : 400));
+      if (active !== generation) return;
+      let result;
+      try {
+        result = await window.ChatHub.session.perplexityProgress(job_id);
+        failures = 0;
+      } catch (error) {
+        if (active !== generation) return;
+        // Only retry progress reads. Never repeat the original prompt.
+        if (++failures > 3 || (error?.status >= 400 && error.status < 500)) throw error;
+        status.textContent = 'Reconnecting to the reply…';
+        continue;
+      }
+      if (active !== generation) return;
       if (result.state === 'done') {
         $('search').dispatchEvent(new Event('input', {bubbles:true}));
-        if (active === generation) {
-          $('live-text').value = '';
-          closePanel();
-          window.dispatchEvent(new CustomEvent('chat-hub:open-conversation', {detail:{id:result.conversation_id}}));
-        }
+        $('live-text').value = '';
+        savedId = result.conversation_id;
+        const scroll = follow ? null : $('library-reader').scrollTop;
+        closePanel();
+        window.dispatchEvent(new CustomEvent('chat-hub:open-conversation', {detail:{id:savedId, replyScroll:scroll}}));
         return;
       }
-      if (active !== generation) return; // the server finishes saving independently
-      if (result.state === 'waiting') continue;
-      if (result.state === 'streaming') {
-        status.textContent = save ? 'Reading thread…' : 'Perplexity is replying…';
-        state = {...state, phase:'streaming', text:result.answer};
-        render();
+      if (['waiting', 'streaming', 'saving'].includes(result.state)) {
+        const label = perplexityStatus(result, save);
+        if (status.textContent !== label) status.textContent = label;
+        if (result.answer && result.answer !== state.text) {
+          state = {...state, phase:'streaming', text:result.answer};
+          render();
+        }
         continue;
       }
       if (result.state === 'needs_sign_in') {
@@ -168,7 +237,12 @@ async function sendPerplexity(text) {
       ? 'Perplexity is busy. Try again in a moment.'
       : 'Connection lost. Check your library before sending again.';
   } finally {
-    if (active === generation) { state = {...state, phase:'idle'}; render(); }
+    if (active === generation) {
+      endFeedback();
+      state = {...state, phase:'idle'};
+      render();
+      if (follow) status.scrollIntoView({block:'nearest'});
+    }
   }
 }
 
@@ -209,6 +283,17 @@ function start() {
 }
 
 if (typeof document !== 'undefined' && $('live-panel')) {
+  const reader = $('library-reader');
+  reader.addEventListener('scroll', () => {
+    if (!$('live-panel').classList.contains('in-flight')) return;
+    follow = reader.scrollHeight - reader.scrollTop - reader.clientHeight < 48;
+    $('live-jump').hidden = follow;
+  }, {passive:true});
+  $('live-jump').addEventListener('click', () => {
+    follow = true;
+    $('live-jump').hidden = true;
+    followReply();
+  });
   document.querySelectorAll('[data-live-new-chat]').forEach(button =>
     button.addEventListener('click', () => openPanel('new', null)));
   $('live-continue-chat').addEventListener('click', () => {
@@ -236,8 +321,17 @@ if (typeof document !== 'undefined' && $('live-panel')) {
   window.addEventListener('chat-hub:conversation-loaded', event => {
     current = event.detail;
     if (started) showControls();
+    if (savedId && current.id === savedId) {
+      savedId = null;
+      $('live-receipt').hidden = false;
+      $('live-receipt').textContent = '✓ Saved to your library';
+      receiptTimer = setTimeout(() => { $('live-receipt').hidden = true; }, 5000);
+    }
   });
   window.addEventListener('chat-hub:conversation-loading', event => {
+    clearTimeout(receiptTimer);
+    $('live-receipt').hidden = true;
+    if (savedId !== event.detail?.id) savedId = null;
     // Reloading the conversation being continued must not close its composer.
     if (mode && !(mode === 'continue' && event.detail?.id === continueLocalId)) closePanel();
   });

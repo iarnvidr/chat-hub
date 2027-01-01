@@ -78,10 +78,18 @@
             <div class="reader-tools" role="search" aria-label="Find in this branch"><input id="branch-find" type="search" placeholder="Find in this chat…" aria-label="Find in this branch"><span id="branch-find-count" role="status" aria-live="polite"></span><button id="branch-find-prev" type="button" aria-label="Previous match" disabled>↑</button><button id="branch-find-next" type="button" aria-label="Next match" disabled>↓</button><button id="copy-branch" type="button">Copy branch</button><button id="show-chat-connections" type="button">Related chats</button><button id="show-message-graph" type="button">Message graph</button><button id="set-chat-project" data-capability="writes" type="button" hidden>Set project</button></div>
             <div class="reader-labels"><div id="reader-tags" class="tag-chips"></div><button id="edit-chat-tags" data-capability="writes" type="button" disabled>Tags</button><button id="show-chat-files" type="button" disabled>Files</button></div>
             <div id="messages" class="messages"></div>
+            <div id="live-receipt" role="status" hidden></div>
           </div>
           <section id="live-panel" class="live-panel" hidden aria-label="Send a message">
+            <article id="live-question" class="message" data-speaker="user" hidden>
+              <div class="role">You</div><div id="live-question-body" class="markdown"></div>
+            </article>
             <article id="live-output" class="message archive-message" data-speaker="assistant" hidden><div class="role archive-message__meta">ASSISTANT</div><div id="live-output-body" class="markdown archive-message__body"></div></article>
-            <p id="live-status" role="status" aria-live="polite"></p>
+            <div id="live-progress">
+              <p id="live-status" role="status" aria-live="polite"></p>
+              <span id="live-elapsed" hidden></span>
+              <button type="button" id="live-jump" hidden>Latest ↓</button>
+            </div>
             <button type="button" id="connect-perplexity" hidden>Connect Perplexity</button>
             <form id="live-composer">
               <label for="live-text" id="live-target">New chat</label>
