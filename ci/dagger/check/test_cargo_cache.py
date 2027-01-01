@@ -58,6 +58,7 @@ class CacheRunnerCase(unittest.TestCase):
         # accidentally direct the test's output into another project.
         for key in (
             "CARGO_TARGET_DIR", "CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS",
+            "CARGO_BUILD_TARGET", "CARGO_BUILD_TARGET_DIR", "CARGO_BUILD_BUILD_DIR",
             "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CHAT_HUB_CARGO_LOG",
         ):
             self.env.pop(key, None)
@@ -305,7 +306,8 @@ class CargoFingerprintTests(CacheRunnerCase):
     def build(self, package: str | None = None) -> subprocess.CompletedProcess[str]:
         selection = ["-p", package] if package else ["--workspace"]
         return self.run_cached(
-            "cargo", "build", "--offline", "--locked", *selection, "--message-format=json", "-vv",
+            "cargo", "build", "--offline", "--locked", "--target-dir", self.env["CARGO_TARGET_DIR"],
+            *selection, "--message-format=json", "-vv",
         )
 
     def artifact_states(self, result: subprocess.CompletedProcess[str]) -> dict[str, bool]:
@@ -359,7 +361,10 @@ class CargoFingerprintTests(CacheRunnerCase):
         # Fixture name is outside the production workspace naming contract.
         with mock.patch.object(crate_artifacts, "CRATE_NAME", re.compile(r"cache-fixture-[a-z]+\Z")):
             outputs = crate_artifacts.selected(self.cache, "cache-fixture-model")
-            self.assertGreater(len(outputs), 1)
+            self.assertGreater(len(outputs), 1, [
+                str(path.relative_to(self.cache))
+                for path in (self.cache / "target").rglob("*fixture_model*")
+            ][:15])
             crate_artifacts.archive_files(self.cache, outputs, archive, seed)
 
             # Model a fresh hosted engine with the same stable /cache pathname;

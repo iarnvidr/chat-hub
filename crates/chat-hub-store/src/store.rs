@@ -157,6 +157,26 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The owner may already have the same provider UUID in an earlier
+    /// full import or in a Paseo transcript. Only reuse nonempty records.
+    /// Never change their provider, scope or provenance.
+    pub fn cached_chatgpt_time(&self, source_id: &str) -> Result<Option<f64>> {
+        let millis: Option<i64> = self.connection.query_row(
+            "SELECT max(coalesce(c.last_source_updated_ms,c.updated_at_ms))
+             FROM conversations c WHERE
+             ((c.provider='chatgpt' AND c.source_id=?1)
+              OR (c.provider='paseo-chatgpt' AND c.account_scope LIKE 'paseo-cache:%'
+                  AND c.source_id IN (?1, 'conversation:' || ?1)))
+             AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=c.id AND length(m.content)>0)
+             AND EXISTS (SELECT 1 FROM observations o WHERE o.conversation_id=c.id
+                 AND o.parser IN ('paseo-cache-transcript-v1','chatgpt-history-v1',
+                                  'chatgpt-live-v1','chatgpt-export-v1'))",
+            [source_id],
+            |r| r.get(0),
+        )?;
+        Ok(millis.map(|ms| ms as f64 / 1000.0))
+    }
+
     /// Only a committed ChatGPT detail snapshot confirms a history visit.
     /// A stream or a separate imported cache cannot confirm the full graph.
     pub fn chatgpt_snapshot(&self, source_id: &str) -> Result<Option<(i64, Option<f64>)>> {

@@ -101,9 +101,10 @@ The authenticated history endpoint reports the state and counts. POST requests a
 refresh with the same owner, origin and CSRF checks as sending a message. The
 background browser opens a separate tab and collects UUIDs and update times from
 ChatGPT's own lists, scrolling the sidebar and checking visible projects and
-the archive. Only the proxy stores conversation contents. A current, committed
-detail observation can skip a visit on restart. Pending responses, stream-only
-records, and imported caches cannot establish a full snapshot. If active or
+the archive. ChatHub reuses nonempty ChatGPT imports and Paseo transcripts
+by provider UUID when the listing has no newer revision. It keeps the original
+provenance and only requests missing or changed conversations. Each new visit
+requires a committed detail observation before counting it as saved. If active or
 archived totals cannot be confirmed the status remains incomplete.
 
 ### Perplexity web account (experimental)

@@ -137,19 +137,28 @@ async fn command(live: &Live, payload: Value) -> Result<Value, &'static str> {
 }
 
 fn current(revision: Option<f64>, item: &Item) -> bool {
-    matches!((revision,item.updated),(Some(have),Some(want)) if want>0.0 && have+0.001>=want)
+    match (revision, item.updated) {
+        (Some(have), Some(want)) => want > 0.0 && have + 0.001 >= want,
+        // Sidebar-only links have no revision. Preserve a matching cache
+        // until a newer provider timestamp is actually observed.
+        (Some(have), None) => have > 0.0,
+        _ => false,
+    }
 }
 
 async fn visit(live: &Live, store: &mut Store, item: &Item) -> Result<bool, &'static str> {
     if !valid_conversation_id(&item.id) {
         return Ok(false);
     }
+    let cached = store
+        .cached_chatgpt_time(&item.id)
+        .map_err(|_| "unavailable")?;
+    if current(cached, item) {
+        return Ok(true);
+    }
     let previous = store
         .chatgpt_snapshot(&item.id)
         .map_err(|_| "unavailable")?;
-    if current(previous.and_then(|s| s.1), item) {
-        return Ok(true);
-    }
     let result = command(live, json!({"visit":item.id})).await?;
     if result["state"] != "visited" {
         return Ok(false);
@@ -270,7 +279,7 @@ pub async fn sync(live: Arc<Live>, mut store: Store) {
 mod tests {
     use super::*;
     #[test]
-    fn only_a_current_snapshot_can_skip_navigation() {
+    fn reuse_matching_chats_and_only_visit_missing_or_newer_revisions() {
         let item = Item {
             id: "test".into(),
             updated: Some(21.3),
@@ -278,7 +287,7 @@ mod tests {
         assert!(current(Some(21.3), &item));
         assert!(!current(None, &item));
         assert!(!current(Some(21.0), &item));
-        assert!(!current(
+        assert!(current(
             Some(21.3),
             &Item {
                 id: "test".into(),

@@ -70,6 +70,7 @@ fn cached_transcripts_are_searchable_archives_and_do_not_claim_original_message_
     let bytes = serde_json::to_vec(&json!({
         "owner":"aaaaaaaaaaaaaaaaaaaaaaaa", "format":"paseo-cached-transcripts-v1",
         "conversations":[{"id":"conversation:one","kind":"conversation","source":"chatgpt",
+            "updated":"2026-01-01T00:00:00Z",
             "title":"Saved conversation","text":text,"meta":"{}","url":"https://chatgpt.com/c/one"}]
     }))
     .unwrap();
@@ -92,6 +93,12 @@ fn cached_transcripts_are_searchable_archives_and_do_not_claim_original_message_
         "paseo-cache:aaaaaaaaaaaaaaaaaaaaaaaa"
     );
     assert_eq!(store.search("cached unique", 10).unwrap().len(), 1);
+    assert_eq!(
+        store.cached_chatgpt_time("one").unwrap(),
+        Some(1767225600.0)
+    );
+    assert_eq!(store.cached_chatgpt_time("absent").unwrap(), None);
+    assert_eq!(store.chatgpt_snapshot("one").unwrap(), None);
     let detail = store
         .read_normalized(rows[0]["id"].as_str().unwrap())
         .unwrap()
