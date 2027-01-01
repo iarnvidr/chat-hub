@@ -144,7 +144,7 @@ pub async fn submit(
         *job = Some(Job {
             id: id.clone(),
             running: true,
-            status: json!({"state":"waiting"}),
+            status: json!({"state":"waiting","stage":"accepted"}),
         });
     }
     let response = json!({"job_id":id});
@@ -188,6 +188,35 @@ pub async fn progress(
     Ok(Json(current.status.clone()))
 }
 
+// Forward only known progress codes and the current answer. Browser responses
+// may include other information belonging exclusively to the server.
+fn public_progress(result: &Value) -> Option<Value> {
+    let stage = result["stage"].as_str().unwrap_or_default();
+    match result["state"].as_str()? {
+        "waiting" => {
+            let stage = match stage {
+                "opening" | "opening_thread" | "checking_session" | "reading_thread"
+                | "sending" | "submitted" | "searching" | "reading_sources" | "writing" => stage,
+                _ => "accepted",
+            };
+            Some(json!({"state":"waiting","stage":stage}))
+        }
+        "streaming" => {
+            let answer = result["answer"].as_str()?;
+            if answer.len() > 2_000_000 {
+                return None;
+            }
+            let stage = if stage == "confirming" {
+                "confirming"
+            } else {
+                "writing"
+            };
+            Some(json!({"state":"streaming","stage":stage,"answer":answer}))
+        }
+        _ => None,
+    }
+}
+
 async fn collect(live: &Live, capture: &Capture, id: &str, request: Request) -> Option<Value> {
     let path = format!("/perplexity/{id}");
     let payload = json!({"slug":request.slug,"text":request.text});
@@ -199,24 +228,21 @@ async fn collect(live: &Live, capture: &Capture, id: &str, request: Request) -> 
         return None;
     };
     loop {
-        tokio::time::sleep(Duration::from_millis(750)).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
         let (200, body) = live.request("GET", &path, b"").await.ok()? else {
             return None;
         };
         let result: Value = serde_json::from_slice(&body).ok()?;
         match result["state"].as_str()? {
-            "waiting" => (),
-            "streaming" => {
-                let answer = result["answer"].as_str()?;
-                if answer.len() > 2_000_000 {
-                    return None;
-                }
-                capture.job.lock().await.as_mut()?.status =
-                    json!({"state":"streaming","answer":answer});
+            "waiting" | "streaming" => {
+                capture.job.lock().await.as_mut()?.status = public_progress(&result)?;
             }
             "needs_sign_in" => return Some(json!({"state":"needs_sign_in"})),
             "done" => {
                 let observation = normalize(&request, &result)?;
+                let answer = &result["turns"].as_array()?.last()?[1];
+                capture.job.lock().await.as_mut()?.status =
+                    json!({"state":"saving","stage":"saving","answer":answer});
                 let conversation = capture.writer.save(observation).await?;
                 return Some(json!({"state":"done","conversation_id":conversation}));
             }
@@ -546,6 +572,26 @@ mod tests {
         ] {
             assert!(normalize(&request, &result).is_none());
         }
+    }
+
+    #[test]
+    fn progress_only_exposes_known_stages_and_the_current_answer() {
+        let waiting =
+            json!({"state":"waiting","stage":"searching","query":"private","url":"private"});
+        assert_eq!(
+            public_progress(&waiting),
+            Some(json!({"state":"waiting","stage":"searching"}))
+        );
+        assert_eq!(
+            public_progress(&json!({"state":"waiting","stage":"unknown"})).unwrap()["stage"],
+            "accepted"
+        );
+        let reply = json!({"state":"streaming","answer":"partial","stage":"confirming","turns":["private"]});
+        assert_eq!(
+            public_progress(&reply),
+            Some(json!({"state":"streaming","answer":"partial","stage":"confirming"}))
+        );
+        assert!(public_progress(&json!({"state":"streaming","answer":42})).is_none());
     }
 
     #[test]

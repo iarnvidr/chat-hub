@@ -48,9 +48,15 @@ async def check_perplexity(root: Path) -> None:
             q.dataset.testid = 'user-query';
             a.dataset.testid = 'answer';
             q.innerText = event.target.value;
-            a.innerText = 'Reply';
-            document.body.append(q, a);
-            setTimeout(() => a.innerText = 'Reply complete', 900);
+            const progress = document.createElement('main');
+            progress.innerHTML = '<div role="status">Searching for a fixture</div>';
+            document.body.append(q, progress);
+            setTimeout(() => {
+                progress.remove();
+                a.innerText = 'Reply';
+                document.body.append(a);
+            }, 1200);
+            setTimeout(() => a.innerText = 'Reply complete', 2200);
         });
         </script>"""
         await route.fulfill(body=body, content_type="text/html")
@@ -70,7 +76,10 @@ async def check_perplexity(root: Path) -> None:
             assert result["state"] == "done" and len(result["turns"]) == count
             if text:
                 assert result["turns"][-1] == (text, "Reply complete")
-        assert updates
+        stages = {event.get("stage") for event in updates}
+        assert {"opening", "opening_thread", "reading_thread", "submitted",
+                "searching", "writing", "confirming"} <= stages
+        assert all("fixture" not in str(event) for event in updates)
         result = await browser.capture("signed-out", "blocked", updates.append)
         assert result["state"] == "needs_sign_in"
     finally:

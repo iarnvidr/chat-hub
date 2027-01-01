@@ -367,7 +367,8 @@ async function loadProjects() {
 }
 loadProjects();
 window.addEventListener('chat-hub:open-conversation', event => {
-  if (typeof event.detail?.id === 'string') openConversation(event.detail.id, event.detail.leafNodeId, event.detail.anchorNodeId);
+  if (typeof event.detail?.id === 'string') openConversation(event.detail.id, event.detail.leafNodeId, event.detail.anchorNodeId,
+    {replyScroll: event.detail.replyScroll});
 });
 $('show-message-graph').addEventListener('click', () => {
   if (conversation?.conversation) window.dispatchEvent(new CustomEvent('chat-hub:show-message-graph', {detail: conversation}));
@@ -437,6 +438,10 @@ function openConversation(id, leafNodeId, anchorNodeId, options={}) {
     drawMessages(c.selection?.selected_node_id);
     drawList();
     window.dispatchEvent(new CustomEvent('chat-hub:conversation-loaded',{detail:c.conversation}));
+    if (options.replyScroll !== undefined) {
+      const reader = $('library-reader');
+      reader.scrollTop = options.replyScroll ?? reader.scrollHeight;
+    }
     if (anchorNodeId) document.getElementById(messageDomId(id,anchorNodeId))?.scrollIntoView?.();
   }).catch(e => {
     if (token !== readerToken) return;

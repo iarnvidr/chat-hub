@@ -23,6 +23,21 @@ ACCOUNT = ('[data-testid="user-menu"], [data-testid="account-menu"], '
 STOP = 'button[aria-label*="stop" i]:visible, button[data-testid="stop-button"]:visible'
 
 
+async def activity(page):
+    """Only public progress labels. Never forward the page or search queries."""
+    return await page.evaluate("""() => {
+        const nodes = document.querySelectorAll('main [role="status"], main [aria-live], main [data-testid*="progress"], main [data-testid*="search-step"]');
+        for (const node of Array.from(nodes).reverse()) {
+            if (!node.getClientRects().length) continue;
+            const label = (node.getAttribute('aria-label') || node.innerText || '').trim();
+            if (/^Searching\\b/i.test(label)) return 'searching';
+            if (/^Reading\\b/i.test(label)) return 'reading_sources';
+            if (/^Writing\\b/i.test(label)) return 'writing';
+        }
+        return 'submitted';
+    }""")
+
+
 def target(slug):
     if slug is None:
         return HOME
@@ -164,9 +179,14 @@ class PerplexityBrowser(HeadlessBrowser):
 
     async def capture(self, slug, text, update):
         from history import transcript
+        def stage(name):
+            update({"state": "waiting", "stage": name})
+
+        stage("opening_thread" if slug else "opening")
         await self.start()
         page = self.page
         await page.goto(target(slug), wait_until="domcontentloaded", timeout=45000)
+        stage("checking_session")
         if not page.url.startswith(HOME) or await sign_in_control(page).is_visible():
             return {"state": "needs_sign_in"}
         editor = page.locator(COMPOSER).last
@@ -183,6 +203,7 @@ class PerplexityBrowser(HeadlessBrowser):
             raise ValueError("Unexpected destination")
         # Prefer provider test ids. Never collect the entire page or sidebar.
         if slug:
+            stage("reading_thread")
             await page.locator(", ".join(ANSWERS)).first.wait_for(state="visible", timeout=15000)
         before = await rendered(page, ANSWERS)
         structured = None
@@ -200,23 +221,36 @@ class PerplexityBrowser(HeadlessBrowser):
                 raise ValueError("Unexpected new chat destination")
             if slug and not before:
                 raise ValueError("Incomplete thread before sending")
+            stage("sending")
             await editor.fill(text)
             await editor.press("Enter")
+            stage("submitted")
         previous, changed = None, time.monotonic()
+        last_activity = 0
         while True:
-            await asyncio.sleep(.5)
+            await asyncio.sleep(.3)
             if not page.url.startswith(HOME):
                 raise ValueError("Unexpected destination")
             if await sign_in_control(page).is_visible():
                 return {"state": "needs_sign_in"}
             replies = await rendered(page, ANSWERS)
-            if not replies or not replies[-1] or (text is not None and replies == before):
+            unchanged = (text is not None and before and replies and len(replies) <= len(before)
+                         and replies[-1] == before[-1])
+            if not replies or not replies[-1] or unchanged:
+                if text is not None and previous is None and time.monotonic() - last_activity >= 1:
+                    last_activity = time.monotonic()
+                    try:
+                        stage(await activity(page))
+                    except Exception:
+                        # The provider can navigate while we read a transient label.
+                        # A missing progress indicator must not abort capture.
+                        pass
                 continue
             if len(replies) > 256 or sum(map(len, replies)) > 2_000_000:
                 raise ValueError("Thread too large")
             if previous != replies:
                 previous, changed = replies, time.monotonic()
-                update({"state": "streaming", "answer": replies[-1]})
+                update({"state": "streaming", "stage": "writing", "answer": replies[-1]})
             if time.monotonic() - changed < 3 or await page.locator(STOP).count():
                 continue
             if not page.url.startswith((HOME + "search/", HOME + "session/")):
@@ -224,6 +258,7 @@ class PerplexityBrowser(HeadlessBrowser):
             source = thread(page.url)
             if slug and slug != source:
                 raise ValueError("Wrong thread")
+            update({"state": "streaming", "stage": "confirming", "answer": replies[-1]})
             try:
                 saved = await transcript(page, source, (self.library_contexts or {}).get(source))
             except Exception:
