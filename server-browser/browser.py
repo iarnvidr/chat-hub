@@ -9,10 +9,12 @@ import asyncio
 import os
 import subprocess
 from pathlib import Path
-from policy import conversation_path, navigation_url, prompt_target_url, request_allowed, signed_out_url
+from policy import START_URL, conversation_path, navigation_url, prompt_target_url, request_allowed, signed_out_url
 
 NSS_NICKNAME = "chat-hub-capture-ca"
-LOGIN_BUTTON = '[data-testid="login-button"]'
+LOGIN_BUTTON = '[data-testid="login-button"]:visible, button:text-is("Log in"):visible, a:text-is("Log in"):visible'
+ACCOUNT = ('[data-testid="accounts-profile-button"]:visible, [data-testid="profile-button"]:visible, '
+           'button[aria-label*="profile menu" i]:visible, [data-testid="user-menu"]:visible')
 # ChatGPT page selectors used to send a prompt. They are guesses from the public
 # page and need acceptance against the real page; keep every one of them here.
 COMPOSER_SELECTORS = ("#prompt-textarea", 'div.ProseMirror[contenteditable="true"]', "textarea[name='prompt-textarea']")
@@ -90,6 +92,15 @@ class HeadlessBrowser:
         # Logged-out chatgpt.com can render without redirecting; its login button is the tell.
         return signed_out_url(self.page.url) or await self.page.locator(LOGIN_BUTTON).count() > 0
 
+    async def account_ready(self):
+        if await self.signed_out():
+            return False
+        try:
+            await self.page.locator(ACCOUNT).first.wait_for(state="visible", timeout=10000)
+        except Exception:
+            return False
+        return self.page.url.startswith(START_URL) and not await self.signed_out()
+
     async def sidebar_links(self) -> list[str]:
         hrefs = await self.page.locator('a[href^="/c/"]').evaluate_all("els => els.map(e => e.getAttribute('href'))")
         return [path for path in map(conversation_path, hrefs) if path]
@@ -128,7 +139,7 @@ class HeadlessBrowser:
                 await page.locator(f"{composer_css}, {LOGIN_BUTTON}").first.wait_for(state="visible", timeout=30000)
             except Exception:
                 return "needs_sign_in" if await self.signed_out() else "error"
-            if await self.signed_out():
+            if not await self.account_ready():
                 return "needs_sign_in"
             try:
                 composer = page.locator(composer_css).first

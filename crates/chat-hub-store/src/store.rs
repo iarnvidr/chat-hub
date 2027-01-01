@@ -157,6 +157,18 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Only a committed ChatGPT detail snapshot confirms a history visit.
+    /// A stream or a separate imported cache cannot confirm the full graph.
+    pub fn chatgpt_snapshot(&self, source_id: &str) -> Result<Option<(i64, Option<f64>)>> {
+        Ok(self.connection.query_row(
+            "SELECT o.id, o.source_time FROM conversations c JOIN observations o ON o.conversation_id=c.id
+             WHERE c.provider='chatgpt' AND c.source_id=?1 AND o.parser='chatgpt-live-v1'
+             AND o.completeness='complete' ORDER BY o.id DESC LIMIT 1",
+            [source_id],
+            |r| Ok((r.get(0)?, r.get::<_,Option<String>>(1)?.and_then(|s| s.parse().ok()))),
+        ).optional()?)
+    }
+
     /// Check a provider/account-scoped identity without exposing SQL to importers.
     pub fn contains_source(
         &self,

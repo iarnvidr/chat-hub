@@ -29,6 +29,7 @@ const KEEPALIVE: Duration = Duration::from_secs(15);
 const DEFAULT_BROWSER_URL: &str = "http://127.0.0.1:8790";
 
 pub struct Live {
+    pub chatgpt: Option<crate::chatgpt::Library>,
     pub perplexity: Option<crate::perplexity::Capture>,
     events: LiveEvents,
     addr: SocketAddr,
@@ -45,6 +46,7 @@ impl Live {
             );
         }
         Ok(Self {
+            chatgpt: None,
             perplexity: None,
             events,
             addr,
@@ -70,7 +72,11 @@ impl Live {
     ) -> Result<(u16, Vec<u8>), ()> {
         let timeout = if matches!(
             path,
-            "/perplexity/session" | "/perplexity/history" | "/perplexity/options"
+            "/perplexity/session"
+                | "/perplexity/history"
+                | "/perplexity/options"
+                | "/chatgpt/history"
+                | "/chatgpt/session"
         ) {
             Duration::from_secs(55)
         } else {
@@ -131,7 +137,7 @@ fn parse_response(bytes: &[u8]) -> Result<(u16, Vec<u8>), ()> {
     Ok((status, bytes[split + 4..].to_vec()))
 }
 
-fn valid_conversation_id(value: &str) -> bool {
+pub(crate) fn valid_conversation_id(value: &str) -> bool {
     value.len() == 36
         && value.bytes().enumerate().all(|(i, b)| match i {
             8 | 13 | 18 | 23 => b == b'-',
