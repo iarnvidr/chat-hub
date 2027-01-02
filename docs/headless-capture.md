@@ -178,8 +178,12 @@ non-loopback addresses.
   `chatgpt.com` certificates for clients that trust the CA (here, only the browser profile).
 - Request policy (`policy.py`): HTTPS only; pages limited to `chatgpt.com` (and `auth.openai.com`
   to recognise a signed-out redirect); sub-resources limited to `chatgpt.com`, `openai.com`,
-  `oaistatic.com`, `oaiusercontent.com` and `challenges.cloudflare.com`; media blocked;
-  downloads cancelled; service workers blocked.
+  `oaistatic.com`, `oaiusercontent.com`, `challenges.cloudflare.com` and
+  `brunhild.challenges.cloudflare.com`. A ChatGPT or OpenAI page can embed
+  the Cloudflare verification frame. Top-level navigation remains restricted
+  to ChatGPT and OpenAI sign-in. Media and service workers are blocked and
+  downloads are cancelled. ChatHub waits for verification without interacting
+  with the frame. **Check sign-in status** checks the same page again.
 
 ## What the capture lane consumes
 

@@ -27,7 +27,7 @@ export function installChatGPTSettings(win, doc) {
     retry_code:'OpenAI did not accept the code. Check the email and try again.',
     federated:'OpenAI directed this account to an external sign-in provider. ChatHub can’t complete Google sign-in on the server.',
     password:'OpenAI requires a password and didn’t offer an email code. ChatHub can’t complete that step.',
-    challenge:'OpenAI requires an interactive check. The server can’t complete it. Try again later.',
+    challenge:'OpenAI’s security check is still open on the server. Check again in a minute without resending your email. If it requires interaction, ChatHub can’t complete it.',
     email_failed:'The server couldn’t submit the email to ChatGPT. Try again.',
     unconfirmed:'OpenAI didn’t confirm a verification method. Try again in a minute.',
     expired:'The verification session expired. Start again with your email.',
@@ -94,6 +94,10 @@ export function installChatGPTSettings(win, doc) {
       input.value = '';
       win.dispatchEvent(new Event('chat-hub:chatgpt-connected'));
       check();
+    } else if (state === 'challenge') {
+      input.value = '';
+      restart.hidden = false;
+      button.textContent = 'Check sign-in status';
     } else if (state === 'approval') {
       input.value = '';
       restart.hidden = false;
