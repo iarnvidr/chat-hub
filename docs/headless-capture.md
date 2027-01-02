@@ -7,10 +7,10 @@ proxy (`crates/chat-hub-capture`). Conversations the browser loads reach the
 library through the normal live-capture pipeline, and a background sweep keeps
 history current.
 
-## Not provided
+## Sign-in boundary
 
-No screencast, canvas, frame or input gateway, KasmVNC, iframe, CDP port or
-script-evaluation surface. No sign-in happens inside a viewable browser, and no
+The optional, temporary ChatGPT sign-in window is the only remote display.
+Reading, composing, live updates and sync use the regular ChatHub UI. No
 PAC file or CA is installed on the owner's devices. The two providers have
 separate persistent browser profiles and connection controls in Settings.
 
@@ -85,13 +85,26 @@ The operator deploys these; this repository does not.
 | `CHAT_HUB_PERPLEXITY` | both | `1` enables the optional Perplexity web profile and composer. Default off. |
 | `CHAT_HUB_PERPLEXITY_ONLY` | both | `1` disables the ChatGPT sweep and prompt path. Requires the Perplexity flag. |
 | `CHAT_HUB_CHATGPT` | both | `1` selects managed discovery and server sign-in for ChatGPT. Leave Perplexity-only mode off. |
+| `CHAT_HUB_INTERACTIVE_SIGNIN` | both | `1` enables a temporary sign-in window in Authelia mode. Requires managed ChatGPT, Chromium, Xvfb, x11vnc and the noVNC modules. Default off. |
 | `CHAT_HUB_PUBLIC_CA_DIR` | web | Optional directory for a public-only copy of ca.pem. Mount it read-only as the browser's CA directory. |
 | `CHAT_HUB_PERPLEXITY_ROOT` | browser | Preserve an existing Perplexity profile when moving ChatGPT to its own volume. |
 
 ### ChatGPT web account
 
-Open Settings → ChatGPT and check the connection. When signed out, the
-owner can request OpenAI email verification if offered. Complete any app
+With interactive sign-in enabled, open **Settings → ChatGPT → Sign in to ChatGPT**.
+Choose Google or another method in the server browser. Complete verification
+there. Choose **Done** when your chats appear. ChatHub reopens the same profile
+for proxied capture, checks the connection and resumes history sync.
+
+The sign-in browser connects directly to the provider. The temporary display
+is private to this owner and reached through an authenticated same-origin
+WebSocket at `/api/live/chatgpt/window`. The sidecar accepts only its internal
+bearer-authenticated control connection. No X11 or VNC port is published.
+Clipboard sharing is disabled. Done, disconnect or a ten-minute timeout
+ends the display session. The account stays signed in on the server.
+
+When the optional window is disabled, the owner can request OpenAI email
+verification if offered. Complete any app
 approval in the ChatGPT app. The email form cannot complete a password,
 Google, enterprise SSO or third-party verification challenge. Never enter
 credentials from those services. A login that requires another method

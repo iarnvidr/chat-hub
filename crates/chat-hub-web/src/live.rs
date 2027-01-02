@@ -64,6 +64,24 @@ impl Live {
         Ok(Some(Self::new(events, parse_browser_url(&url)?, &secret)?))
     }
 
+    /// Fixed, authenticated loopback endpoint. No client-supplied target,
+    /// HTTP headers or browser cookie is ever forwarded to the sidecar.
+    pub(crate) async fn open_signin(&self) -> Result<TcpStream, ()> {
+        let mut stream = TcpStream::connect(self.addr).await.map_err(|_| ())?;
+        let head = format!(
+            "POST /chatgpt/window HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nContent-Length: 0\r\n\r\n",
+            self.addr, self.secret
+        );
+        stream.write_all(head.as_bytes()).await.map_err(|_| ())?;
+        const OK: &[u8] = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n";
+        let mut reply = [0; OK.len()];
+        stream.read_exact(&mut reply).await.map_err(|_| ())?;
+        if reply != OK {
+            return Err(());
+        }
+        Ok(stream)
+    }
+
     pub(crate) async fn request(
         &self,
         method: &str,

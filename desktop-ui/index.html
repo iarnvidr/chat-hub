@@ -133,6 +133,7 @@
           <section class="settings-section" id="chatgpt-settings" data-capability="chatgpt" hidden>
             <h2>ChatGPT</h2>
             <p id="chatgpt-status" role="status" aria-live="polite">Checking ChatGPT…</p>
+            <button type="button" class="primary" id="chatgpt-signin" hidden>Sign in to ChatGPT</button>
             <button type="button" id="chatgpt-check">Check connection</button>
             <form id="chatgpt-connect" hidden autocomplete="off">
               <p>Sign in on the ChatHub server using OpenAI email verification or app approval. Never enter Google credentials or a Google code here.</p>
@@ -179,6 +180,20 @@
   <script type="module" src="./app.js"></script>
   <script type="module" src="./web-install.js"></script>
   <script type="module" src="./perplexity-session.js"></script>
+  <dialog id="signin-window" aria-labelledby="signin-title">
+    <header>
+      <strong id="signin-title">ChatGPT sign-in</strong>
+      <button type="button" id="signin-cancel">Close</button>
+      <button type="button" class="primary" id="signin-done" disabled>Done</button>
+    </header>
+    <div id="signin-screen" aria-label="Temporary server browser"></div>
+    <footer>
+      <p role="status" id="signin-message">Opening the server browser…</p>
+      <button type="button" id="signin-keys" disabled>Keyboard</button>
+      <input id="signin-mobile" aria-label="Server keyboard" autocomplete="off" tabindex="-1"
+             autocorrect="off" autocapitalize="off" spellcheck="false" inputmode="text">
+    </footer>
+  </dialog>
   <script type="module" src="./chatgpt-session.js"></script>
   <script type="module" src="./auth.js"></script>
   <script type="module" src="./restore.js"></script>

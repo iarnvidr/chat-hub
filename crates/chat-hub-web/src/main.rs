@@ -24,6 +24,7 @@ use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 mod chatgpt;
 mod live;
 mod perplexity;
+mod signin;
 
 const SESSION_TTL: Duration = Duration::from_secs(12 * 60 * 60);
 const MAX_SESSIONS: usize = 64;
@@ -395,7 +396,7 @@ async fn capabilities(State(state): State<WebState>, headers: HeaderMap) -> Resp
     let stable = env::var("CHAT_HUB_WEB_MODE").is_ok_and(|mode| mode == "stable");
     let service_worker =
         stable && env::var("CHAT_HUB_WEB_SERVICE_WORKER").is_ok_and(|value| value == "1");
-    Json(serde_json::json!({"authenticated":true,"login_required":state.auth.login_required(),"capabilities":{"read":true,"writes":false,"catalog_write":false,"capture":state.capture,"live":state.live.is_some(),"chatgpt":state.live.as_ref().is_some_and(|l| l.chatgpt.is_some()),"perplexity_only":env::var("CHAT_HUB_PERPLEXITY_ONLY").as_deref() == Ok("1"),"perplexity":state.live.as_ref().is_some_and(|l| l.perplexity.is_some()),"capture_controls":false,"desktop":false,"desktop_diagnostics":false,"import_export":false,"native_file_dialog":false,"provider_view":false,"updater":false,"dev_mode":!stable,"service_worker":service_worker}})).into_response()
+    Json(serde_json::json!({"authenticated":true,"login_required":state.auth.login_required(),"capabilities":{"read":true,"writes":false,"catalog_write":false,"capture":state.capture,"live":state.live.is_some(),"chatgpt":state.live.as_ref().is_some_and(|l| l.chatgpt.is_some()),"interactive_signin":signin::enabled(&state),"perplexity_only":env::var("CHAT_HUB_PERPLEXITY_ONLY").as_deref() == Ok("1"),"perplexity":state.live.as_ref().is_some_and(|l| l.perplexity.is_some()),"capture_controls":false,"desktop":false,"desktop_diagnostics":false,"import_export":false,"native_file_dialog":false,"provider_view":false,"updater":false,"dev_mode":!stable,"service_worker":service_worker}})).into_response()
 }
 
 fn query_string(args: &Value, search: bool) -> Result<String, StatusCode> {
@@ -823,6 +824,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             post(perplexity::submit).layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024)),
         )
         .route("/api/live/chatgpt/session", post(chatgpt::session))
+        .route("/api/live/chatgpt/window", get(signin::window))
+        .nest_service(
+            "/signin-assets/core",
+            ServeDir::new("/usr/share/novnc/core"),
+        )
+        .nest_service(
+            "/signin-assets/vendor/pako",
+            ServeDir::new("/usr/share/novnc/vendor/pako"),
+        )
         .route("/api/live/perplexity/options", post(perplexity::options))
         .route(
             "/api/live/chatgpt/history",

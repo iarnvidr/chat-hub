@@ -216,4 +216,13 @@ test('ChatGPT sign-in keeps the email form usable and offers a distinct verifica
   assert.equal(input.value,'');
   assert.equal(form.hidden,true);
   assert.equal(element('chatgpt-sync').hidden,false);
+  win.ChatHub.capabilities.interactive_signin = true;
+  state = 'needs_sign_in';
+  await element('chatgpt-check').click();
+  assert.equal(form.hidden,true);
+  assert.equal(element('chatgpt-signin').hidden,false);
+  assert.match(element('chatgpt-status').textContent,/Google/);
+  state = 'connected';
+  await element('chatgpt-check').click();
+  assert.equal(element('chatgpt-signin').hidden,true);
 });

@@ -7,11 +7,12 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     CHAT_HUB_BROWSER_ROOT=/var/lib/chat-hub-browser HOME=/var/lib/chat-hub-browser
 COPY requirements.txt /tmp/requirements.txt
 # libnss3-tools provides certutil, used to trust the capture CA inside the profile only.
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libnss3-tools \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libnss3-tools chromium xvfb x11vnc \
     && pip install --no-cache-dir -r /tmp/requirements.txt \
     && patchright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/* /tmp/requirements.txt \
     && useradd --uid 10001 --create-home --home-dir /var/lib/chat-hub-browser chat-hub-browser
+ENV CHAT_HUB_CHROMIUM=/usr/bin/chromium
 COPY *.py /opt/chat-hub-browser/
 USER 10001:10001
 WORKDIR /opt/chat-hub-browser

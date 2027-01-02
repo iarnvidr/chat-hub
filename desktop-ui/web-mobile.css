@@ -78,6 +78,27 @@ body:has(#live-panel:not([hidden])) #library-reader { scroll-padding-bottom: 1re
 #chatgpt-status { overflow-wrap: anywhere; }
 #chatgpt-settings[aria-busy="true"] #chatgpt-status { color: var(--accent); }
 #chatgpt-settings [hidden] { display: none !important; }
+#signin-window[open] {
+  position: fixed; inset: 0; margin: auto; padding: 0;
+  width: min(100%, 840px); height: min(100dvh, 950px);
+  max-width: 100%; max-height: 100%; overflow: hidden;
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+  color: var(--text); background: var(--surface); border: 0;
+}
+#signin-window::backdrop { background: rgb(0 0 0 / 82%); }
+#signin-window :is(header,footer) {
+  position: relative; display: flex; gap: .5rem; align-items: center;
+  padding: 8px 12px; background: var(--surface);
+}
+#signin-window header { padding-top: max(8px,env(safe-area-inset-top)); }
+#signin-window footer { padding-bottom: max(8px,env(safe-area-inset-bottom)); }
+#signin-title { flex: 1; font-size: 15px; }
+#signin-message { flex: 1; margin: 0; font-size: 13px; line-height: 1.4; }
+#signin-window button { min-height: 44px; }
+#signin-screen { min-height: 0; min-width: 0; overflow: hidden; background: #101216; }
+#signin-screen canvas { touch-action: none; }
+#signin-mobile { position: absolute; width: 1px; opacity: 0; pointer-events: none; font-size: 16px; }
+@media (pointer: fine) and (hover: hover) { #signin-keys { display: none; } }
 #reader-details { display: none; }
 @media (display-mode: standalone), (max-width: 650px) {
   .workspace {

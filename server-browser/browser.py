@@ -1,6 +1,6 @@
 """Headless server Chromium whose entire traffic goes through the capture proxy.
 
-No CDP port, screencast, input surface or script evaluation is exposed. The
+Normal capture exposes no CDP port, screencast, input or evaluation surface. The
 sign-in session lives only in `<root>/profile`, which is also Chromium's HOME so
 its NSS database (holding the capture CA) never touches the system trust store.
 """

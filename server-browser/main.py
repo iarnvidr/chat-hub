@@ -26,6 +26,7 @@ from perplexity import PerplexityBrowser, PerplexityJobs, target
 from compose_options import parse_options
 from chatgpt_library import ChatGPTLibrary
 from chatgpt_session import ChatGPTSession
+from interactive_signin import SigninWindow
 
 
 def loopback_addr(value: str) -> tuple[str, int]:
@@ -63,6 +64,8 @@ async def status_server(collector: Collector, host: str, port: int,
     handed to the browser job and never logged, echoed or reported by /status.
     """
     session = ChatGPTSession(chatgpt.browser, collector) if chatgpt else None
+    window = (SigninWindow(chatgpt, session, prompts)
+              if session and os.environ.get("CHAT_HUB_INTERACTIVE_SIGNIN") == "1" else None)
 
     def status() -> dict:
         body = collector.status()
@@ -87,6 +90,10 @@ async def status_server(collector: Collector, host: str, port: int,
                 headers[name.strip().lower()] = value.strip()
             if line[:2] == ["GET", "/status"]:
                 reply("200 OK", status())
+            elif window and secret and line[:2] == ["POST", "/chatgpt/window"]:
+                if not authorized(headers.get("authorization", ""), secret):
+                    return reply("401 Unauthorized", {})
+                return await window.serve(reader, writer)
             elif chatgpt and secret and line[:2] in (["POST", "/chatgpt/history"], ["POST", "/chatgpt/session"]):
                 if not authorized(headers.get("authorization", ""), secret):
                     reply("401 Unauthorized", {})
@@ -98,7 +105,11 @@ async def status_server(collector: Collector, host: str, port: int,
                         data = json.loads(await asyncio.wait_for(reader.readexactly(size), 5))
                         if not isinstance(data, dict):
                             raise ValueError()
-                        if line[1] == "/chatgpt/session":
+                        if window and window.active:
+                            result = {"state": "busy"}
+                        elif window and line[1] == "/chatgpt/session" and data.get("action") != "check":
+                            return reply("400 Bad Request", {})
+                        elif line[1] == "/chatgpt/session":
                             result = {"state": await session.connect(data)}
                             # Only server-defined outcomes. Never log email, codes or URLs.
                             print("ChatGPT sign-in", result["state"], flush=True)
@@ -186,6 +197,8 @@ async def status_server(collector: Collector, host: str, port: int,
             return reply("400 Bad Request", {"code": "invalid_request"})
         if not prompt_text_ok(text):
             return reply("400 Bad Request", {"code": "invalid_request"})
+        if window and window.active:
+            return reply("409 Conflict", {"code": "busy"})
         job_id = prompts.submit(conversation_id, text)
         if job_id is None:
             return reply("409 Conflict", {"code": "busy"})

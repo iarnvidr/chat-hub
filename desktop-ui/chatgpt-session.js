@@ -17,6 +17,8 @@ export function installChatGPTSettings(win, doc) {
   const form = get('connect'), connection = get('status'), button = get('check');
   const input = get('input'), submit = form.querySelector('button'), restart = get('restart');
   const api = win.ChatHub.session;
+  const signin = get('signin');
+  let windowOpen = false;
   let generation = 0, timer, approvalTimer, lastSaved, open = false, step = 'email';
   let connected = false, active, pollUntil = 0;
   const messages = {
@@ -52,8 +54,8 @@ export function installChatGPTSettings(win, doc) {
     restart.hidden = !code;
   }
 
-  async function connect(action, polling = false) {
-    if (!open || active) return;
+  async function connect(action, polling = false, restoring = 0) {
+    if (!open || active || windowOpen) return;
     clearTimeout(approvalTimer);
     const value = action === 'check' ? '' : input.value.trim();
     if (action === 'code') input.value = '';
@@ -68,7 +70,7 @@ export function installChatGPTSettings(win, doc) {
       connection.textContent = 'Still waiting for ChatGPT. This can take up to a minute.';
     }, 8000);
     section.setAttribute('aria-busy', 'true');
-    button.disabled = submit.disabled = input.disabled = restart.disabled = true;
+    signin.disabled = button.disabled = submit.disabled = input.disabled = restart.disabled = true;
     if (action !== 'check') submit.textContent = action === 'email' ? 'Requesting sign-in…' : 'Verifying…';
     let state;
     try {
@@ -80,9 +82,14 @@ export function installChatGPTSettings(win, doc) {
       clearTimeout(slow);
       active = null;
       section.setAttribute('aria-busy', 'false');
-      button.disabled = submit.disabled = input.disabled = restart.disabled = false;
+      signin.disabled = button.disabled = submit.disabled = input.disabled = restart.disabled = false;
     }
     if (!open) return;
+    if (restoring > 0 && state === 'busy') {
+      connection.textContent = 'Closing the sign-in window and reconnecting ChatGPT…';
+      approvalTimer = setTimeout(() => connect('check', true, restoring - 1), 1000);
+      return;
+    }
     connection.textContent = messages[state] || messages.unavailable;
     connected = state === 'connected';
     button.textContent = state === 'approval' ? 'Check approval' : 'Check connection';
@@ -90,10 +97,17 @@ export function installChatGPTSettings(win, doc) {
     restart.hidden = true;
     sync.hidden = !connected;
     status.hidden = !connected;
+    const interactive = win.ChatHub.capabilities?.interactive_signin === true;
+    signin.hidden = !interactive || connected || state === 'reconnect';
     if (connected) {
       input.value = '';
       win.dispatchEvent(new Event('chat-hub:chatgpt-connected'));
       check();
+    } else if (interactive && state !== 'reconnect') {
+      input.value = '';
+      if (state === 'needs_sign_in' || state === 'challenge') {
+        connection.textContent = 'Open a private server window to sign in with Google or OpenAI. Choose Done when you see your chats.';
+      }
     } else if (state === 'challenge') {
       input.value = '';
       restart.hidden = false;
@@ -134,6 +148,28 @@ export function installChatGPTSettings(win, doc) {
     }
   }
 
+  signin.addEventListener('click', async () => {
+    if (!open || active || windowOpen || !win.ChatHub.capabilities?.interactive_signin) return;
+    clearTimeout(approvalTimer);
+    clearTimeout(timer);
+    windowOpen = true;
+    signin.disabled = button.disabled = true;
+    input.value = '';
+    let result;
+    try {
+      const {openSignin} = await import('./signin-window.js');
+      if (open) result = await openSignin();
+    } catch { result = 'failed'; }
+    windowOpen = false;
+    signin.disabled = button.disabled = false;
+    if (!open) return;
+    if (result === 'failed') {
+      connection.textContent = 'Couldn’t open the server window. Close any other sign-in window and try again.';
+    } else {
+      connection.textContent = 'Reopening ChatGPT and checking your sign-in…';
+      await connect('check', true, 30);
+    }
+  });
   button.addEventListener('click', () => connect('check'));
   form.addEventListener('submit', event => { event.preventDefault(); connect(step); });
   restart.addEventListener('click', () => {
@@ -151,7 +187,9 @@ export function installChatGPTSettings(win, doc) {
     clearTimeout(approvalTimer);
     input.value = '';
     open = event.detail.open && win.ChatHub.capabilities?.chatgpt;
+    if (!open && windowOpen) doc.getElementById('signin-window')?.close();
     if (open) {
+      signin.hidden = !win.ChatHub.capabilities?.interactive_signin;
       status.hidden = sync.hidden = true;
       if (!active) form.hidden = restart.hidden = true;
       connect('check');

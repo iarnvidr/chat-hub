@@ -1,1 +1,2 @@
 patchright==1.64.4
+python-xlib==0.33
