@@ -224,7 +224,7 @@ type ChatHubCi {
       # Use the same signed digest for both processes. Only the isolated
       # browser container runs Chromium. It has no mount of the library.
       .withFile("/tmp/browser-requirements.txt", ws.file("/server-browser/requirements.txt"))
-      .withExec(["sh", "-ec", "apt-get update && apt-get install -y --no-install-recommends chromium ca-certificates libnss3-tools fonts-liberation && rm -rf /var/lib/apt/lists/* && pip install --no-cache-dir -r /tmp/browser-requirements.txt && python3 -c 'from patchright.async_api import async_playwright'"])
+      .withExec(["sh", "-ec", "apt-get update && apt-get install -y --no-install-recommends chromium xvfb x11vnc novnc ca-certificates libnss3-tools fonts-liberation && rm -rf /var/lib/apt/lists/* && pip install --no-cache-dir -r /tmp/browser-requirements.txt && python3 -c 'from patchright.async_api import async_playwright'"])
       .withDirectory("/app/browser", ws.directory("/server-browser", include: ["*.py"]))
       .withEnvVariable("CHAT_HUB_CHROMIUM", "/usr/bin/chromium")
       .withFile("/usr/local/bin/chat-hub-web", binary, permissions: 493)

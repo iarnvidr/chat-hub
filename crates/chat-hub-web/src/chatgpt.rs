@@ -102,8 +102,12 @@ pub async fn session(
         .as_str()
         .filter(|s| allowed.contains(s))
         .unwrap_or("unavailable");
-    if name == "connected" && lib.progress.lock().await.state == "needs_sign_in" {
-        lib.wake.notify_one();
+    if name == "connected" {
+        let mut progress = lib.progress.lock().await;
+        if matches!(progress.state, "needs_sign_in" | "unavailable") {
+            *progress = Progress::default();
+            lib.wake.notify_one();
+        }
     }
     Ok(Json(json!({"state":name})))
 }
